@@ -1,0 +1,87 @@
+import numpy as np
+import pytest
+
+from anytimestream.analysis import certify, rate, max_flash_time, rejection_curve
+from anytimestream.repair import Timing, TraceOracle, playback, simulate
+
+
+def rand_flash(rng):
+    kind = rng.integers(3)
+    base = rng.uniform(0.001, 0.4)
+    def f(start):
+        if kind == 0:
+            return base
+        if kind == 1:
+            return base * (1 + rng.pareto(1.1))
+        return base if rng.random() > 0.01 else 200.0        # reads that practically never return
+    return f
+
+
+class ToyModels:
+    """Deterministic toy 'models' whose next token depends on the whole prefix."""
+    def __init__(self, seed, err):
+        self.seed, self.err = seed, err
+    def _h(self, prefix, salt):
+        return hash((self.seed, salt, tuple(prefix))) & 0xFFFFFFFF
+    def first(self):
+        return self._t([])
+    def _t(self, prefix):
+        return self._h(prefix, 1) % 50
+    def draft(self, prefix):
+        y = self._t(prefix)
+        return y if self._h(prefix, 2) / 2**32 > self.err else (y + 1) % 50
+    def target(self, toks, v, e):
+        return [self._t(toks[:i]) for i in range(v, e + 1)]
+
+
+@pytest.mark.parametrize("seed", range(150))
+def test_no_stall_for_any_flash(seed):
+    rng = np.random.default_rng(seed)
+    P = 1.0
+    m = rng.uniform(0.02, 1.0)                                # up to a fully loaded drafter
+    tm = Timing(m=m, v0=rng.uniform(0, 1), v1=rng.uniform(0, 0.2), layers=int(rng.integers(1, 30)))
+    S = m + rng.uniform(0, 5)
+    W = "auto" if rng.random() < .3 else int(rng.integers(1, 20))
+    o = ToyModels(seed, rng.uniform(0, 0.6))
+    N = 60
+    # bound the verification backlog so the test ends: a sweep cannot outlast the text forever
+    r = simulate(o, N, P, S, tm, rand_flash(rng), W=W)
+    assert playback(r.ready, P, S)["late"] == 0
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_labels_are_truthful(seed):
+    """cert and late_ok tokens equal the full model's choice given the shown prefix; dev ones do not."""
+    rng = np.random.default_rng(1000 + seed)
+    o = ToyModels(seed, rng.uniform(0, 0.5))
+    tm = Timing(m=0.1, v0=0.1, v1=0.02, layers=7)
+    r = simulate(o, 80, 1.0, 2.0, tm, rand_flash(rng), W=int(rng.integers(1, 12)))
+    for i, s in enumerate(r.status):
+        assert (o._t(r.shown[:i]) == r.shown[i]) == (s != "dev")
+
+
+@pytest.mark.parametrize("seed", range(300))
+def test_certified_means_exact(seed):
+    """Theorem 2: when the test passes, every token is certified before it is consumed."""
+    rng = np.random.default_rng(5000 + seed)
+    N, P = 200, 1.0
+    m, v0, v1 = rng.uniform(.02, .3), rng.uniform(0, .5), rng.uniform(0, .05)
+    rho_true = rng.uniform(.01, .25)
+    bad = rng.random(N) < rho_true
+    bad[0] = False
+    F, L = rng.uniform(.2, 8), int(rng.integers(1, 30))
+    curve = rejection_curve([bad], np.linspace(.005, .4, 30))
+    ok, best = certify(P, np.inf, F, 0.0, curve, m, v0, v1)
+    if not ok:
+        pytest.skip('not certifiable')
+    tm = Timing(m=m, v0=v0, v1=v1, layers=L)
+    for o in (TraceOracle(bad),):
+        r = simulate(o, N, P, best["S"], tm, lambda s: F / L, W=best["W"])
+        assert all(s == "cert" for s in r.status)
+
+
+def test_closed_form_matches_search():
+    for rho in (.03, .1, .2):
+        F = max_flash_time(1.0, rho, .1, .1, .01)
+        g = min(rate(W, F, rho, .1, .1, .01) for W in np.linspace(1, 200, 20000))
+        assert abs(g - 1.0) < 1e-3

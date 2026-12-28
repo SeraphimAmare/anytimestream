@@ -1,0 +1,169 @@
+"""Wall-clock runtime: FFN weights are really read from disk (O_DIRECT) while tokens are due in real time.
+usage: runtime.py MODEL BITS OUT PERIOD_S [NPROMPTS] [--dir DIR]"""
+import mmap, subprocess, threading
+import numpy as np
+from common import *
+from anytimestream.repair import playback, window_star
+name, bits, out, P = sys.argv[1], int(sys.argv[2]), sys.argv[3], float(sys.argv[4])
+KP = int(sys.argv[5]) if len(sys.argv) > 5 else 10
+D = sys.argv[sys.argv.index("--dir") + 1] if "--dir" in sys.argv else "/content"
+N, BLK, CH = 160, 4096, 8 << 20
+tok, net = load(name, (bits,))
+eos, L = tok.eos_token_id, net.L
+path = os.path.join(D, "ffn.bin")
+shapes = [w.shape for w in net.ffn["full"][0]]
+size = net.ffn_bytes[0]
+slot = (size + BLK - 1) // BLK * BLK
+with open(path, "wb") as f:
+    for l in range(L):
+        b = b"".join(w.cpu().numpy().tobytes() for w in net.ffn["full"][l])
+        f.write(b + b"\0" * (slot - len(b)))
+    f.flush(); os.fsync(f.fileno())
+net.ffn["full"] = None                                   # from here on, full FFN weights exist only on disk
+torch.cuda.empty_cache()
+
+
+class Reader(threading.Thread):
+    """Reads layers 0..L-1, 0..L-1, ... into two slots; layer jobs wait on `ready`."""
+    def __init__(self):
+        super().__init__(daemon=True)
+        self.fd = os.open(path, os.O_RDONLY | os.O_DIRECT)
+        self.buf = [mmap.mmap(-1, slot) for _ in range(2)]
+        self.free, self.cv, self.w, self.times, self.stop = threading.Semaphore(2), threading.Condition(), {}, [], False
+    def run(self):
+        j = 0
+        while not self.stop:
+            self.free.acquire()
+            t = time.perf_counter(); mv = memoryview(self.buf[j % 2]); off = (j % L) * slot; got = 0
+            while got < slot:
+                got += os.preadv(self.fd, [mv[got:min(slot, got + CH)]], off + got)
+            a = torch.frombuffer(self.buf[j % 2], dtype=torch.float16, count=size // 2).cuda()
+            torch.cuda.synchronize()
+            ws, k = [], 0
+            for s in shapes:
+                ws.append(a[k:k + s[0] * s[1]].view(s)); k += s[0] * s[1]
+            self.times.append(time.perf_counter() - t)
+            with self.cv:
+                self.w[j] = ws; self.cv.notify()
+            j += 1
+
+
+@torch.inference_mode()
+def serve(rd, js, p, first, mode, S, mb, qb, st):
+    """One response. js[0]: next global layer job. mb, qb(w): safe bounds on draft and layer-job times."""
+    kd, kt = KV(net, len(p) + N + 80), KV(net, len(p) + N + 80)
+    net.extend(p, kd, 0, bits, last_only=True)
+    kt.t[:, :, :, :len(p)] = first[1][:, :, :, :len(p)]
+    toks, status, ready, v, active = [first[0]], ["cert"] + [None] * (N - 1), [0.0], 1, False
+    torch.cuda.synchronize(); T0 = time.perf_counter(); now = lambda: time.perf_counter() - T0
+    due = lambda i: S + i * P
+    sw = 0; over = 0; x = None; C = st["C"]
+    while v < N:
+        t, h = now(), len(toks)
+        W = window_star(st["F"], st["rej"] / st["seen"], st["m"], st["v0"], st["v1"], hi=48)
+        base = max(v, int(np.ceil((t + C - S) / P))) if mode == "repair" else v
+        goal = min(N, base + W); cap = min(N, goal + W)
+        launch = active or h >= goal
+        ww = w if active else max(0, goal - v)
+        q = qb(ww + 1)
+        guard = due(h) - q - mb if (h < N and mode == "repair") else 1e9
+        j = js[0]
+        if launch and j in rd.w and t <= guard:
+            if not active:
+                active, w, e, t_s = True, ww, v + ww, t
+                full = p + toks[:e]; pos = len(p) + v - 1
+                x = net.emb[torch.tensor(full[pos:], device="cuda")]
+            l = j % L
+            x = net.mlp(l, net.attn(l, x, kt, pos), rd.w[j])
+            if l == L - 1:
+                preds = net.head(x).argmax(-1).tolist()
+            torch.cuda.synchronize()
+            with rd.cv:
+                del rd.w[j]
+            rd.free.release(); js[0] += 1
+            over += now() - t > q
+            if l == L - 1:
+                t = now(); active = False; sw += 1
+                C = st["C"] = 0.7 * st["C"] + 0.3 * (t - t_s); st["F"] = 0.8 * st["F"] + 0.2 * sum(rd.times[-L:])
+                for i, y in zip(range(v, e + 1), preds):
+                    if i >= N: break
+                    st["seen"] += 1
+                    if i < len(toks) and toks[i] == y:
+                        status[i] = "cert" if mode != "repair" or t <= due(i) else "late_ok"
+                    elif i < len(toks) and mode == "repair" and due(i) < t:
+                        status[i] = "dev"; st["rej"] += 1
+                    else:
+                        r = i < len(toks)
+                        del toks[i:], ready[i:]
+                        toks.append(y); ready.append(t); status[i] = "cert"; v = i + 1
+                        if r:
+                            st["rej"] += 1; break
+                    if mode != "repair": ready[i] = t
+                    v = i + 1
+        elif h < N and (h < cap or t >= guard):
+            toks.append(int(net.forward(p + toks, kd, bits, last_only=True)[-1].argmax()))
+            ready.append(now()); over += now() - t > mb
+        else:
+            with rd.cv:
+                if j not in rd.w or not launch:
+                    rd.cv.wait(timeout=min(0.05, max(1e-4, guard - t)))
+    pb = playback(ready[:N], P, S)
+    return {"cert": status.count("cert"), "late_ok": status.count("late_ok"), "dev": status.count("dev"),
+            **pb, "sweeps": sw, "over": over, "toks": toks[:N]}
+
+
+def lat(f, k=60):
+    ts = []
+    for _ in range(k):
+        torch.cuda.synchronize(); t = time.perf_counter(); f(); torch.cuda.synchronize(); ts.append(time.perf_counter() - t)
+    return np.array(ts[5:])
+
+
+ps = prompts(tok, "mtbench", 40)
+rd = Reader(); rd.start(); js = [0]
+seq = (ps[0][0] * 10)[:300]; kv = KV(net, 512); net.extend(seq, kv, 0, bits)
+m_s = lat(lambda: net.forward(seq, kv, bits, last_only=True).argmax().item())
+one = lambda w: lat(lambda: net.mlp(1, net.attn(1, net.emb[:w].clone(), kv, 300 - w), net.ffn[bits][1]))
+q1, q48 = one(1), one(48)
+mb = float(m_s.max() * 1.5); qmax = float(max(q1.max(), q48.max()) * 2 + 0.003)
+st0 = dict(m=float(np.median(m_s)), v0=float(np.median(q1)) * L, v1=float(max(1e-5, (np.median(q48) - np.median(q1)) / 47)) * L)
+while len(rd.times) < 2: time.sleep(.1)
+
+
+@torch.inference_mode()
+def prefill(p):
+    """Full-model prompt pass, streamed from disk; not part of the timed stream."""
+    k = KV(net, len(p) + 1); x = net.emb[torch.tensor(p, device="cuda")]
+    for _ in range(L):
+        j = js[0]
+        with rd.cv:
+            while j not in rd.w: rd.cv.wait()
+        x = net.mlp(j % L, net.attn(j % L, x, k, 0), rd.w[j]); torch.cuda.synchronize()
+        with rd.cv: del rd.w[j]
+        rd.free.release(); js[0] += 1
+    return int(net.head(x[-1:]).argmax()), k.t
+
+
+rows, serve_ps = [], [p for p, _ in ps]
+first = {}
+for i in range(KP): first[i] = prefill(serve_ps[i])
+F0 = sum(rd.times[-L:]); S = float(np.ceil(3 * F0 / P)) * P
+print(f"draft {st0['m']*1e3:.1f} ms (bound {mb*1e3:.1f}), layer job {np.median(q1)*1e3:.2f} ms (bound {qmax*1e3:.1f}), sweep read {F0:.2f} s "
+      f"= {sum(net.ffn_bytes)/F0/1e9:.2f} GB/s, S {S:.1f}s", flush=True)
+for cond in ("quiet", "interference"):
+    if cond == "interference":
+        h = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hog.py"), path])
+    for mode in ("repair", "hold"):
+        st = dict(st0, F=F0, C=F0, rej=2.0, seen=20.0)
+        n0 = len(rd.times)
+        for i in range(KP):
+            r = serve(rd, js, serve_ps[i], first[i], mode, S, mb, lambda w: qmax, st)
+            r.pop("toks"); r.update(cond=cond, mode=mode, i=i); rows.append(r)
+        ts = rd.times[n0:]
+        sw = [sum(ts[a:a + L]) for a in range(0, len(ts) - L, L)]
+        print(cond, mode, {k: round(float(np.mean([r[k] for r in rows if r["cond"] == cond and r["mode"] == mode])), 4)
+              for k in ("cert", "late_ok", "dev", "late", "pause", "longest", "sweeps", "over")}, "sweep read s med/max", round(np.median(sw), 2), round(max(sw), 2), flush=True)
+        rows.append({"cond": cond, "mode": mode, "sweep_read": [round(a, 3) for a in sw]})
+    if cond == "interference": h.kill()
+save(out, {"model": name, "bits": bits, "P": P, "S": S, "N": N, "F0": F0, "st": st0, "mb": mb, "qmax": qmax, "rows": rows})
+os.remove(path); os._exit(0)
