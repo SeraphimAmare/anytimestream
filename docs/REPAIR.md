@@ -5,13 +5,16 @@
 Token t is consumed at its due time `d_t = S + tP` (period P, start-up delay S >= 0, clock starting
 when the prompt has been processed). Token 0 comes from the full model's prompt pass.
 
-- **Drafter.** A compressed model resident in RAM produces the next token in at most `m` seconds.
+- **Drafter.** A compressed model resident in RAM produces the next token in at most `m` seconds of
+  compute, split into L layer jobs of at most m/L. (After a sweep supplies a token that was not drafted, the
+  next draft step takes two tokens in, so m must cover a two-token step.)
 - **Verifier.** The full model. A *sweep* over a window of W drafted tokens runs its L layers in order.
-  Layer jobs need the layer's weights, which are read from flash into one of K RAM slots. Each layer
-  job is non-preemptive and lasts at most `q`; a whole sweep computes for at most `v0 + v1(W+1)`.
-- **Resources.** One compute unit shared by both; one flash device used by the verifier only. All
-  sweeps read the same weights in the same order, so flash reads ahead into free slots, even before the
-  next sweep's window is known.
+  Layer jobs need the layer's weights, which are read from flash into one of K >= 1 RAM slots. Each
+  layer job lasts at most `q`; a whole sweep computes for at most `V = v0 + v1(W+1)`.
+- **Resources.** One compute unit runs layer jobs of both models; a job is never interrupted, but a
+  sweep's job may run between two jobs of a draft step. One flash device serves the verifier only. All
+  sweeps read the same weights in the same order, so flash reads ahead into free slots, even before
+  the next sweep's window is known.
 
 When a sweep ends at time x, it gives the full model's (greedy) choice at each window position, given
 the tokens before it. Walk the window from the oldest position i:
@@ -25,72 +28,87 @@ So each certified token is exactly what the full model would write after the tex
 
 ## The gate
 
-Let n be the next token not drafted yet. A layer job of length at most q may start at time x only if
-`x + q + m <= d_n`. If a job is not allowed, or there is none, the drafter may run. It must run when
-the gate has closed.
+Let n be the next token without a finished draft and m' <= m the compute its draft still needs. A
+sweep job of length at most q may start at time x only if `x + q + m' <= d_n`. When the gate is closed,
+the drafter runs. When it is open, sweep jobs whose weights have arrived go first.
 
-**Theorem 1 (no stalls).** If m <= P, every token has a value by its due time, for any flash
-behaviour, including reads that never return, and for any draft errors.
+**Theorem 1 (no stalls).** If m <= P and m, q are true upper bounds, every token has a value by its
+due time, for any flash behaviour, including reads that never return, and for any draft errors.
 
-*Proof.* We keep the invariant `x + m <= d_n` at every scheduling point x with a token n left to
-draft. At x = 0, n = 1 and m <= P <= d_1. *Draft:* it ends at x' <= x + m <= d_n, on time, and
-x' + m <= d_n + m <= d_{n+1}. *Layer job:* the gate gives x' + m <= x + q + m <= d_n. *Idle:* the
-runtime wakes no later than d_n - m. *Repair of token i at x:* it happens only if d_i >= x; the
-replacement is available at x <= d_i, and the next token to draft is i + 1, with
-x + m <= d_i + P = d_{i+1}. No step uses the flash timing. □
-
-Tokens that are ready stay ready, except those dropped by a repair, which the last case covers.
+*Proof.* Invariant: `x + m' <= d_n` at every scheduling point x with a token n left to draft. At x = 0,
+n = 1 and m' = m <= P <= d_1. *Draft job:* x and m' change by the same amount or better; when the
+draft of n finishes, x <= d_n, so n is on time, and x + m <= d_n + P = d_{n+1}. *Sweep job:* by the
+gate, x' + m' <= x + q + m' <= d_n. *Idle:* the runtime waits for flash no later than d_n - m'.
+*Repair of token i at x:* it happens only if d_i >= x, so the new value is on time; the next token to
+draft is i + 1 with m' = m, and x + m <= d_i + P = d_{i+1}. *Token n supplied by a sweep:* the
+invariant gives x <= d_n, and the same step applies. No step uses the flash timing. □
 
 ## When is every token certified?
 
 **Lemma 1 (rejections do not depend on the schedule).** While no token has deviated, the verifier
-rejects exactly at the positions R = {i : draft(y_<i) != y_i}, where y is the full model's own output.
-*Proof.* Every kept token equals y, so a rejection at i compares draft(y_<i) with y_i. □
+rejects only at positions in R = {i : draft(y_<i) != y_i}, where y is the full model's own output.
+*Proof.* Every kept token equals y, so a rejection at i means draft(y_<i) != y_i. (A position in R
+is not rejected if the sweep itself supplied that token before it was drafted.) □
 
 So R can be measured offline with one teacher-forced draft pass per response. Describe it by a
-**rejection curve** α: |R ∩ {1..n}| <= α(n) for all n. Describe flash by a **read curve**: any k
-consecutive sweeps need at most kF + J seconds of reading.
+**rejection curve** α, nondecreasing, with |R ∩ {1..n}| <= α(n) for all n. (It bounds prefixes of a
+response, not every interval as an arrival curve would.) Describe flash by F and J: a sweep reads for at
+most F seconds, apart from excesses that add up to at most J over the response.
 
 **Policy used in the analysis.** With v the first uncertified token, a sweep starts when W tokens
-from v on are drafted and checks exactly those; the drafter runs ahead to at most v + 2W.
+from v on are drafted and checks exactly those; the drafter runs ahead to at most v + 2W + 1.
 
-**Theorem 2 (exact streaming).** Let G = F + v0 + v1(W+1). If for every n
+**Theorem 2 (exact streaming).** Assume m <= P, q + m <= WP, and let V = v0 + v1(W+1),
 
-    (n/(W+1) + 1 + α(n)) G + J + m (n + 2W(1 + α(n)))  <=  S + nP
+    A = V + max(F + m, (W+1) m)          (cycle without a rejection)
+    B = V + F + (W+1) m                  (cycle with a rejection)
+
+If for every token n >= 1
+
+    W m + (n/(W+1) + 1) A + α(n) B + J  <=  S + nP
 
 then every token is certified before it is consumed: the reader sees exactly the full model's text.
 
-*Proof.* Suppose not, and let n be the first token not certified by d_n. Up to d_n, Lemma 1 applies
-to tokens before n. (i) *Work conservation.* While token n is uncertified, either the compute unit is
-busy or flash is reading a layer that the current sweep needs: if the needed layer is in RAM, the
-layer job runs, or the gate is closed and a draft runs; if a sweep is waiting for its window, a draft
-runs. (ii) *Sweeps.* A sweep without rejection certifies W+1 tokens (the W drafts and the full model's
-own next token), so certifying token n takes at most n/(W+1) + 1 + α(n) sweeps. (iii) *Drafts.* Each
-drafted token is certified, dropped by a rejection (at most 2W per rejection), or outstanding (at most
-2W), so there are at most n + 2W(1 + α(n)). Adding reading, sweep compute and drafting, token n is
-certified by the left-hand side, which is at most S + nP = d_n, a contradiction. □
+*Proof.* Suppose not, and let n be the first token not certified by d_n. Until d_n, all tokens before n
+are certified on time, so Lemma 1 applies. *The gate stays open for sweeps:* when a sweep is running or
+ready, the next token to draft is at least v + W, and d_v >= x since v is not yet due (v <= n), so
+x + q + m <= d_v + WP = d_{v+W}. *Sweep length.* Follow the last job of a sweep back through what it waited
+for: a read of this sweep, the previous job of this sweep, or the rest of one draft job. Each read and
+each sweep job appears once, and each sweep job waits for at most one draft job of length m/L. So the
+sweep lasts at most R + V + m, where R is its reading time. (Reads of later sweeps start only after this
+sweep's reads. A read that waits for a free slot waits for a job of this or the previous sweep; the
+latter ended before launch.) *Launch to launch.* Without a rejection, v moves by W+1, and the next sweep
+needs W+1 more drafts than existed at launch. The compute unit gives the drafter all time not used by
+the sweep, so they exist at most V + (W+1)m after launch, and the next launch comes at most
+V + max(R + m, (W+1)m) <= A + (R-F)^+ after this one. With a rejection, W new drafts are needed after the
+sweep ends: at most R + V + m + Wm <= B + (R-F)^+. *Counting.* The first launch is at most Wm after time 0.
+A sweep without rejection certifies W+1 tokens, so n is certified within n/(W+1) + 1 such sweeps plus
+at most α(n) sweeps with a rejection. Adding up, n is certified by the left side, which is at most
+d_n, a contradiction. □
 
-(In (iii), the closed gate never forces drafts past v + 2W while tokens are certified on time: then
-d_v >= x, so the gate at token v + 2W is open as soon as q + m <= 2WP.)
+At the end of the text, windows are cut to the tokens that remain, which only shortens a cycle.
 
-**Corollary (how slow can flash be?).** Let α(n) <= b + ρn, a = m + v1 - 2ρm and c = 2m + v1. The
-window that minimises the time per token is W* = sqrt((F + v0)/(ρc)) - 1, and with it the condition
-holds for a large enough S iff
+**Corollary (how slow can flash be?).** Let α(n) = b + ρn, treat W as continuous, and let drafting hide behind reading,
+F >= Wm. With x = F + v0 + m and c = m + v1, the window that minimises the time per token is
+W* = sqrt(x/(ρc)) - 1, and with it the condition of Theorem 2 can be met by a finite S iff
 
-    F  <=  (sqrt(P - a + c) - sqrt(c))^2 / ρ  -  v0.
+    sqrt(ρx) + sqrt(c)  <=  sqrt(P + m(1 + ρ)),    i.e.   F <= (sqrt(P + m(1+ρ)) - sqrt(c))^2 / ρ - v0 - m
 
-*Proof.* The left side grows per token by (1/(W+1) + ρ)G + (1 + 2ρW)m. With w = W + 1 and x = F + v0
-this is ρx + a + x/w + ρcw, whose minimum over w is ρx + a + 2 sqrt(ρxc) = (sqrt(ρx) + sqrt(c))^2 + a - c.
-Setting it to at most P and solving for x gives the claim. □
+(when the right side of the first form exceeds sqrt(c)).
 
-Decoding each token with the streamed full model needs about F <= P. The limit above scales as 1/ρ:
-halving the draft's error rate doubles the flash time that can be hidden from the reader.
+*Proof.* With w = W + 1, the left side of the condition grows per token by A/w + ρB
+= x/w + v1 + ρ(x - m) + ρcw. Its minimum over w is ρx + v1 - ρm + 2 sqrt(ρcx)
+= (sqrt(ρx) + sqrt(c))^2 - m(1 + ρ). It must be at most P. □
+
+`max_flash_time` searches integer windows and does not need F >= Wm; the closed form is within 2% of it in
+our settings. This is the slowest flash the *test* admits. The test is sufficient, not necessary. Decoding each token
+with the streamed full model needs about F <= P; the limit above grows roughly as 1/ρ.
 
 ## What is not covered
 
-- Theorem 2 is an assume-guarantee result. A response whose errors or reads exceed the curves may contain
-  late-confirmed or deviating tokens. It still never stalls (Theorem 1).
-- m, q and v0, v1 must be bounds on the device. If a job overruns by x seconds, a token can be late by x.
+- Theorem 2 is an assume-guarantee result. α is measured on sample responses, so a new prompt can exceed it.
+  Then tokens may be late-confirmed or deviate, but the stream still never stalls (Theorem 1).
+- m, q, v0, v1 must be bounds on the device. If a job overruns by x seconds, a token can be late by x.
 - Greedy decoding. For sampling, give both models the same Gumbel noise per position; the full model's
-  choice is then a deterministic function of prefix and noise, and all statements carry over.
+  choice is then a deterministic function of prefix and noise. α must then cover the noise too.
 - Numerical ties: a window pass and a one-token pass can round differently in half precision.

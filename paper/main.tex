@@ -18,30 +18,30 @@ The reader, however, does not need tokens as fast as possible. People read about
 
 The question is what to do with the waiting time. The classical answer from imprecise computation~\cite{imprecise,yao2020} is to compute a mandatory part and then \emph{refine} the result until the deadline. For a decoder this is costly: every token has to be refined separately, and each refinement needs its own reads from flash. We take the other option. A token that has been produced but not yet read can still be \emph{replaced}. So \sys{} produces every token early with a compressed copy of the model that stays in RAM, and spends the waiting time checking tokens with the full model, streamed from flash. One pass over the weights checks a whole window of tokens, so the cost of flash is shared. If the full model disagrees with a token that the reader has not reached, the token is repaired and drafting restarts from there. If the reader has already passed it, the token stays and the full model continues from the text that was shown.
 
-Drafting with a small model and checking with a large one is speculative decoding~\cite{leviathan,chenspec}, and it has been combined with offloaded and flash-resident weights before~\cite{specexec,subspec,lever}. Those systems maximise throughput and release only verified tokens, so a slow read delays the reader. We ask a real-time question instead: \emph{given a reading speed and a flash device, can every token be verified before it is read, and what happens if not?} Our contributions are:
+Drafting with a small model and checking with a large one is speculative decoding~\cite{leviathan,chenspec}, and it has been combined with offloaded and flash-resident weights before~\cite{llmcad,specexec,subspec,lever}. Those systems aim for throughput. We ask a real-time question instead: \emph{given a reading speed and a flash device, can every token be verified before it is read, and what happens if not?} Our contributions are:
 \begin{itemize}
-\item \textbf{A runtime rule that rules out stalls} (Section~\ref{sec:gate}). Verification work runs only if it leaves time to draft the next token. We prove that no token is ever late, whatever flash does and however bad the draft is.
-\item \textbf{A schedulability test for exact text} (Section~\ref{sec:test}). Draft errors turn out not to depend on the schedule, so they can be measured offline and bounded by a curve, as arrivals are in network calculus~\cite{netcalc,rtc}. The test tells whether every token will be verified in time, how long the start-up delay must be and which window to use. A closed form gives the slowest flash that can still be hidden from the reader.
+\item \textbf{A schedulability test for exact text} (Section~\ref{sec:test}). Draft errors turn out not to depend on the schedule, so they can be measured offline and bounded by a curve. Given this curve and a bound on flash reads, the test certifies that every token will be verified or repaired before it is read. It returns the start-up delay and the window to use, and a closed form gives the slowest flash it admits.
+\item \textbf{A runtime rule that rules out stalls} (Section~\ref{sec:gate}). Verification work runs only if it leaves time to draft the next token. Given true bounds on compute times, no token is ever late, whatever flash does and however often the draft is wrong. When the test fails, text quality drops gradually instead of the stream stopping.
 \item \textbf{An evaluation on real models} (Section~\ref{sec:eval}), with Qwen2.5 models in the loop, and with a runtime that reads weights from a real disk while tokens fall due in real time.
 \end{itemize}
 
 \section{Background and Related Work}
 \textbf{Flash-backed inference.} LLM in a Flash~\cite{flash} and PowerInfer-2~\cite{powerinfer2} load only the feed-forward (FFN) neurons that a token is expected to use. LeanStream~\cite{leanstream} refines these predictions during execution and overlaps reads with GPU work. All three optimise average speed. None gives tokens deadlines.
 
-\textbf{Speculative decoding with offloaded weights.} SpecExec~\cite{specexec} checks large draft trees against a model offloaded to host memory. SubSpec~\cite{subspec} drafts with low-bit substitutes of the offloaded layers, the same kind of draft we use. Lever~\cite{lever} brings speculative decoding to phones, with the target model in flash, and shapes draft trees for throughput. In these systems, unverified tokens are never shown. SLED~\cite{sled} drafts on a device and verifies on a server; after repeated verification failures it releases draft tokens as a fallback. That is close in spirit to our provisional tokens, but it has no deadlines, no repair of released tokens and no analysis. We do not claim the draft, the flash-resident target or their combination as new. What we add is the deadline: when to verify, when to repair, and a test of whether verification will keep up.
+\textbf{Speculative decoding with offloaded weights.} LLMCad~\cite{llmcad} is closest to our architecture: a small model stays in memory and keeps generating while a large model, swapped in from storage, verifies and corrects its output. SpecExec~\cite{specexec} checks large draft trees against a model offloaded to host memory. SubSpec~\cite{subspec} drafts with low-bit substitutes of the offloaded layers, the same kind of draft we use. Lever~\cite{lever} brings speculative decoding to phones, with the target model in flash, and shapes draft trees for throughput. These systems optimise speed and give no timing guarantee to a reader. DSI~\cite{dsi} overlaps drafting and verification on several processors and proves a speed-up, not deadlines. SLED~\cite{sled} drafts on a device and verifies on a server; after repeated verification failures it releases draft tokens as a fallback. That is close in spirit to our provisional tokens, but it has no deadlines, no repair of released tokens and no analysis. We do not claim the draft, the flash-resident target or their combination as new. What we add is the deadline: when to verify, when to repair, and a test of whether verification will keep up.
 
-\textbf{Reading speed as a scheduling signal.} Andes~\cite{andes}, Etalon~\cite{etalon} and TokenFlow~\cite{tokenflow} define token deadlines by consumption speed and use them to measure or schedule cloud serving. They decide which request runs, not whether a token may still change.
+\textbf{Reading speed as a scheduling signal.} Andes~\cite{andes}, Etalon~\cite{etalon} and TokenFlow~\cite{tokenflow} define token deadlines by consumption speed and use them to measure or schedule cloud serving. AdaServe~\cite{adaserve} and WISP~\cite{wisp} go further and tune speculative decoding to latency targets of many requests on servers. All of these are best-effort schedulers for shared servers. None tests in advance whether one stream will be verified in time.
 
-\textbf{Real-time inference.} Imprecise computation splits a job into a mandatory part and an optional part that improves the result~\cite{imprecise}, and Yao et al.\ applied it to deep networks~\cite{yao2020}. Chronos~\cite{chronos} derives response-time bounds for GPU serving. DATS~\cite{dats} treats the first useful tokens of an agent's action as mandatory and longer output as optional. In \sys{} the mandatory part is a draft of each token, and the optional part checks tokens \emph{after} they exist. To our knowledge, no prior work analyses whether speculative verification meets consumption deadlines.
+\textbf{Real-time inference.} Imprecise computation splits a job into a mandatory part and an optional part that improves the result~\cite{imprecise}, and Yao et al.\ applied it to deep networks~\cite{yao2020}. Chronos~\cite{chronos} derives response-time bounds for GPU serving. DATS~\cite{dats} treats the first useful tokens of an agent's action as mandatory and longer output as optional. In \sys{} the mandatory part is a draft of each token, and the optional part checks tokens \emph{after} they exist. To our knowledge, no prior work gives a schedulability test for verifying speculative tokens before they are consumed.
 
 \section{Model}\label{sec:model}
 \textbf{Deadlines.} The clock starts when the prompt has been processed. The reader consumes token $t$ at its due time $d_t=S+tP$, where $P$ is the consumption period and $S\ge0$ a start-up delay. Token~0 comes from the full model's prompt pass. A \emph{stall} is a token with no value at its due time.
 
-\textbf{Two models.} The \emph{drafter} stays in RAM: attention, embeddings and norms at full precision, and an FFN copy quantised to a few bits. It produces the next token in at most $m$ seconds. The \emph{verifier} is the full model. It shares the drafter's attention weights, but its FFN weights are on flash. This follows LeanStream's split, since FFNs hold most of the weights.
+\textbf{Two models.} The \emph{drafter} stays in RAM: attention, embeddings and norms at full precision, and an FFN copy quantised to a few bits. It produces the next token in at most $m$ seconds of compute, as $L$ layer jobs of at most $m/L$ each. (If a sweep supplies a token that was not drafted, the next draft step takes two input tokens; $m$ covers this case.) The \emph{verifier} is the full model. It shares the drafter's attention weights, but its FFN weights are on flash. This follows LeanStream's split, since FFNs hold most of the weights.
 
-\textbf{Sweeps.} The verifier works in sweeps. A sweep takes the drafted tokens in a window and runs them through all $L$ layers. Each layer job needs its FFN weights, which are read in layer order into one of $K$ RAM slots ($K=2$ here). A sweep over $W$ drafts returns $W+1$ next-token choices, and computes for at most $v_0+v_1(W+1)$ seconds in non-preemptive layer jobs of at most $q$ seconds each. Every sweep reads the same weights in the same order. Flash can therefore read ahead for the next sweep before its window is known.
+\textbf{Sweeps.} The verifier works in sweeps. A sweep takes the drafted tokens in a window and runs them through all $L$ layers. Each layer job needs its FFN weights, which are read in layer order into one of $K$ RAM slots ($K=2$ here). A sweep over $W$ drafts returns $W+1$ next-token choices, and computes for at most $V=v_0+v_1(W+1)$ seconds, in layer jobs of at most $q$ seconds each. Every sweep reads the same weights in the same order. Flash can therefore read ahead for the next sweep before its window is known.
 
-\textbf{Resources.} One compute unit is shared by both models. One flash device serves the verifier. The drafter never touches flash.
+\textbf{Resources.} One compute unit runs the layer jobs of both models. A job is never interrupted, but a sweep's job may run between two layers of a draft step. One flash device serves the verifier. The drafter never touches flash.
 
 \textbf{Outcomes.} When a sweep ends at time $x$, we walk its window from the oldest unchecked token~$i$.
 If the full model's choice equals token $i$, the token is \emph{certified} when $x\le d_i$ and \emph{late-confirmed} otherwise.
@@ -53,69 +53,78 @@ A certified token is therefore exactly what the full model would write after the
 \caption{One run on a recorded trace. The drafter stays ahead of the reader. Sweeps (bars) verify the drafts behind it; at a rejection, drafting restarts from the repaired token. The reader's line is never crossed.}\label{fig:timeline}\end{figure}
 
 \section{Never Late: The Gate}\label{sec:gate}
-Let $n$ be the next token that has no draft. The scheduler lets a layer job of length at most $q$ start at time $x$ only if
-\begin{equation}x+q+m\le d_n.\label{eq:gate}\end{equation}
-When the gate is closed, the drafter runs. When it is open, layer jobs whose weights have arrived go first, and the drafter uses the time that remains.
+Let $n$ be the next token without a finished draft, and $m'\le m$ the compute its draft still needs. A sweep job of length at most $q$ may start at time $x$ only if
+\begin{equation}x+q+m'\le d_n.\label{eq:gate}\end{equation}
+When the gate is closed, the drafter runs. When it is open, sweep jobs whose weights have arrived go first, and the drafter uses the time that remains.
 
 \begin{theorem}[No stalls]\label{thm:nostall}
-If $m\le P$, every token has a value by its due time, for any flash behaviour, including reads that never return, and for any draft errors.
+If $m\le P$, and $m$ and $q$ are true upper bounds, every token has a value by its due time, for any flash behaviour, including reads that never return, and for any draft errors.
 \end{theorem}
 \begin{proof}
-We keep the invariant $x+m\le d_n$ at every scheduling point $x$ at which some token $n$ still needs a draft. At $x=0$ we have $n=1$ and $m\le P\le d_1$.
-\emph{Draft:} it ends at $x'\le x+m\le d_n$, so token $n$ is on time, and $x'+m\le d_n+m\le d_{n+1}$.
-\emph{Layer job:} by \eqref{eq:gate}, $x'+m\le x+q+m\le d_n$.
-\emph{Idle:} the runtime waits for flash no later than $d_n-m$.
-\emph{Repair of token $i$ at $x$:} this happens only if $d_i\ge x$, so the new value is on time. The next token to draft is $i+1$, and $x+m\le d_i+P=d_{i+1}$.
+We keep the invariant $x+m'\le d_n$ at every scheduling point $x$ at which some token $n$ still needs a draft. At $x=0$ we have $n=1$ and $m'=m\le P\le d_1$.
+\emph{Draft job:} $x$ grows by no more than $m'$ is reduced in the bound. When the draft is done, $x\le d_n$, so token $n$ is on time, and $x+m\le d_n+P=d_{n+1}$.
+\emph{Sweep job:} by \eqref{eq:gate}, the invariant holds when it ends.
+\emph{Idle:} the runtime waits for flash no later than $d_n-m'$.
+\emph{Repair of token $i$ at $x$:} this happens only if $d_i\ge x$, so the new value is on time. The next token to draft is $i+1$, and $x+m\le d_i+P=d_{i+1}$. The same step applies if a sweep supplies token $n$ itself.
 No step uses the timing of flash.
 \end{proof}
 
-The repair case carries the weight. A repair throws away every draft after it, and one could fear that this empties the buffer just before a deadline. It cannot: a repair is allowed only while its token is unread, and the reader then needs one more period to reach the next one, which is enough to draft it.
+Most of this is standard blocking analysis: the RAM draft alone sustains the reading speed. The repair case is the part that is special to our setting. A repair throws away every draft after it, and one could fear that this empties the buffer just before a deadline. It cannot. A repair is allowed only while its token is unread, and the reader then needs one more period to reach the next one, which is enough to draft it.
 
-\section{Always Right: The Schedulability Test}\label{sec:test}
+\section{Exact When Schedulable: The Test}\label{sec:test}
 Theorem~\ref{thm:nostall} is about time only. We now ask when every token is also certified, so that the reader sees exactly the full model's text.
 
 \subsection{Draft errors do not depend on the schedule}
 \begin{lemma}\label{lem:sched}
-While no token has deviated, sweeps reject exactly at the positions $R=\{i:\draft(y_{<i})\neq y_i\}$, where $y$ is the full model's own output.
+While no token has deviated, sweeps reject only at positions in $R=\{i:\draft(y_{<i})\neq y_i\}$, where $y$ is the full model's own output.
 \end{lemma}
 \begin{proof}
-Every kept token equals $y$, so at position $i$ a sweep compares the draft made after $y_{<i}$ with $y_i$.
+Every kept token equals $y$, so a rejection at $i$ means that the draft made after $y_{<i}$ differs from $y_i$.
 \end{proof}
-$R$ is thus a property of the two models and the prompt, not of timing, window or flash. One pass of the drafter over the full model's text reveals it. We summarise $R$ by a \emph{rejection curve}~$\alpha$ with $|R\cap\{1,\dots,n\}|\le\alpha(n)$ for all $n$, just as real-time calculus bounds arrivals~\cite{rtc}. Flash gets a \emph{read curve}: any $k$ consecutive sweeps need at most $kF+J$ seconds of reading, where $F$ is the time to read the weights once and $J$ absorbs bursts.
+$R$ is thus a property of the two models and the prompt, not of timing, window or flash. One pass of the drafter over the full model's text reveals it. We summarise $R$ by a nondecreasing \emph{rejection curve}~$\alpha$ with $|R\cap\{1,\dots,n\}|\le\alpha(n)$ for all $n$. This is in the spirit of the arrival curves of network and real-time calculus~\cite{netcalc,rtc}, except that it bounds prefixes of a response rather than every interval. Flash is described by $F$ and $J$: a sweep reads for at most $F$ seconds, apart from excesses that add up to at most $J$ over the response.
 
 \subsection{The test}
-The analysis uses a simple policy. With $v$ the first uncertified token, a sweep starts once $W$ drafts from $v$ on exist, and checks exactly those. The drafter runs ahead to at most $v+2W$.
+The analysis uses a simple policy. With $v$ the first uncertified token, a sweep starts once the $W$ tokens from $v$ on are drafted, and checks exactly those. The drafter runs ahead to at most $v+2W+1$. Let
+\begin{align*}
+A&=V+\max(F+m,\,(W+1)m),\\ B&=V+F+(W+1)m.
+\end{align*}
+$A$ bounds the time from one sweep's start to the next without a rejection, and $B$ with one.
 
 \begin{theorem}[Exact streaming]\label{thm:exact}
-Let $G=F+v_0+v_1(W+1)$. If for every $n$
-\begin{multline}\Bigl(\tfrac{n}{W+1}+1+\alpha(n)\Bigr)G+J\\+m\bigl(n+2W(1+\alpha(n))\bigr)\le S+nP,\label{eq:test}\end{multline}
+Assume $m\le P$ and $q+m\le WP$. If for every token $n\ge1$
+\begin{equation}Wm+\Bigl(\tfrac{n}{W+1}+1\Bigr)A+\alpha(n)B+J\le S+nP,\label{eq:test}\end{equation}
 then every token is certified before it is consumed.
 \end{theorem}
 \begin{proof}
-Suppose not, and let $n$ be the first token not certified by $d_n$. Until $d_n$, Lemma~\ref{lem:sched} applies to the tokens before~$n$.
-\emph{(i)~Work conservation.} While $n$ is uncertified, compute is busy or flash is reading a layer that the current sweep needs. If the needed layer is in RAM, either its job runs or the gate is closed and a draft runs. If a sweep waits for its window, a draft runs.
-\emph{(ii)~Sweeps.} A sweep without a rejection certifies $W+1$ tokens, so certifying $n$ takes at most $n/(W+1)+1+\alpha(n)$ sweeps.
-\emph{(iii)~Drafts.} Each draft is certified, dropped by a rejection (at most $2W$ per rejection) or still outstanding (at most $2W$). This gives at most $n+2W(1+\alpha(n))$ drafts. The closed gate does not force more: as long as tokens are certified on time, $d_v\ge x$, and the gate at token $v+2W$ is open because $q+m\le 2WP$.
-Adding up reading, sweep compute and drafting, $n$ is certified by the left side of \eqref{eq:test}, which is at most $d_n$, a contradiction.
+Suppose not, and let $n$ be the first token not certified by $d_n$. Until $d_n$, earlier tokens are certified on time, so Lemma~\ref{lem:sched} applies.
+
+\emph{The gate stays open for sweeps.} When a sweep is ready or running at $x$, the next token to draft is at least $v+W$, and $x\le d_v$. So $x+q+m\le d_v+WP=d_{v+W}$.
+
+\emph{Length of a sweep.} Follow its last job back through what it waited for: a read of this sweep, the previous job of this sweep, or the rest of one draft job. Every read and every sweep job appears at most once, and each sweep job waits for at most one draft job of length $m/L$. So a sweep that reads for $r$ seconds lasts at most $r+V+m$.
+
+\emph{From start to start.} Without a rejection, $v$ moves by $W+1$, so the next sweep needs $W+1$ more drafts. The drafter gets all compute that the sweep does not use, so they exist at most $V+(W+1)m$ after the start. The next sweep thus starts within $V+\max(r+m,(W+1)m)\le A+\max(0,r-F)$. With a rejection, $W$ new drafts follow the sweep, which takes at most $r+V+m+Wm\le B+\max(0,r-F)$.
+
+\emph{Counting.} The first sweep starts within $Wm$. A sweep without a rejection certifies $W+1$ tokens. So $n$ is certified after at most $n/(W+1)+1$ sweeps without and $\alpha(n)$ sweeps with a rejection. Adding up, $n$ is certified by the left side of \eqref{eq:test}, which is at most $d_n$, a contradiction.
 \end{proof}
 
-The proof assumes $q+m\le2WP$, which holds easily in practice. The test is cheap: one line per window size. The smallest $S$ that satisfies \eqref{eq:test} is the start-up delay to use, much like the initial buffer of a video player.
+The test takes one pass over $n$ per window size. The smallest $S$ that satisfies \eqref{eq:test} is the start-up delay to use, much like the initial buffer of a video player.
 
 \subsection{How slow may flash be?}
 \begin{corollary}\label{cor:limit}
-Let $\alpha(n)\le b+\rho n$, $a=m+v_1-2\rho m$ and $c=2m+v_1$. The best window is $W^*=\sqrt{(F+v_0)/(\rho c)}-1$, and with it \eqref{eq:test} holds for some finite $S$ iff
-\begin{equation}F\le\frac{\bigl(\sqrt{P-a+c}-\sqrt{c}\bigr)^2}{\rho}-v_0.\label{eq:limit}\end{equation}
+Let $\alpha(n)=b+\rho n$ and $c=m+v_1$. Treat $W$ as continuous and let $F\ge Wm$, so that drafting hides behind reading. The window that minimises the time per token is $W^*=\sqrt{(F+v_0+m)/(\rho c)}-1$, and with it some finite $S$ satisfies \eqref{eq:test} iff
+\begin{equation}F\le\frac{\bigl(\sqrt{P+m(1+\rho)}-\sqrt{c}\bigr)^2}{\rho}-v_0-m,\label{eq:limit}\end{equation}
+provided $P+m(1+\rho)>c$.
 \end{corollary}
 \begin{proof}
-Per token, the left side of \eqref{eq:test} grows by $\rho x+a+x/w+\rho cw$ with $w=W+1$ and $x=F+v_0$. Its minimum over $w$ is $\rho x+a+2\sqrt{\rho xc}=(\sqrt{\rho x}+\sqrt c)^2+a-c$. Setting this to at most $P$ and solving for $x$ gives \eqref{eq:limit}.
+Per token, the left side of \eqref{eq:test} grows by $A/w+\rho B=x/w+v_1+\rho(x-m)+\rho cw$ with $w=W+1$ and $x=F+v_0+m$. Its minimum over $w$ is $(\sqrt{\rho x}+\sqrt c)^2-m(1+\rho)$, which must be at most $P$.
 \end{proof}
 
-Decoding every token with the streamed model needs roughly $F\le P$. Equation~\eqref{eq:limit} replaces this by a limit that grows as $1/\rho$: a draft that errs half as often hides twice the flash time. The square root in $W^*$ has a familiar shape. A larger window spreads the read over more tokens, but wastes more drafts at each rejection.
+Equation~\eqref{eq:limit} is the slowest flash that the \emph{test} admits; the test is sufficient, not necessary. Decoding every token with the streamed model needs roughly $F\le P$. The new limit grows roughly as $1/\rho$: a draft that errs half as often hides about twice the flash time. A larger window spreads each read over more tokens but wastes more drafts at each rejection, and the best trade-off is a square root. Closed forms for the draft length that maximises \emph{throughput} exist~\cite{sdsl}; here the window follows from a deadline.
 
-\subsection{Beyond the limit}
-When the test fails, or a response is harder than the curve assumed, the system keeps running; Theorem~\ref{thm:nostall} does not depend on the curves. Some tokens are then read before their check completes. A sweep that ends after its tokens were read cannot repair them. So the runtime predicts when the next sweep will end and extends the window to cover $W$ tokens that will still be unread at that time (\emph{skip-ahead}). It estimates $F$ and $\rho$ online and sets $W$ by Corollary~\ref{cor:limit}.
+\subsection{When the test fails}
+If flash is too slow, or a response is harder than the curve, the system keeps running, since Theorem~\ref{thm:nostall} does not use the curves. Some tokens are then read before their check completes, and errors among them become deviations. The runtime estimates $F$ and $\rho$ online and sets $W$ by Corollary~\ref{cor:limit}.
 
-Sampling needs no new machinery. If both models add the same Gumbel noise at each position, the full model's choice is a fixed function of the prefix and the noise, and all results above carry over.
+Sampling needs no new machinery. If both models add the same Gumbel noise at each position, the full model's choice is a fixed function of the prefix and the noise. The results above then apply with a rejection curve that also covers the noise.
 
 \input{results}
 

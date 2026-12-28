@@ -23,9 +23,16 @@ def cycles(W, F, m, v0, v1):
     return V + max(F + m, (W + 1) * m), V + F + (W + 1) * m
 
 
-def certify(alpha, P, S, F, J, m, v0, v1, windows=range(1, 65)):
-    """Best window and its start-up need. Returns (accepted, W, S_needed)."""
-    s, W = min((startup(alpha, W, F, J, P, m, v0, v1), W) for W in windows)
+def certify(alpha, P, S, F, J, m, v0, v1, windows=range(1, 65), layers=1):
+    """Best window and its start-up need. Returns (accepted, W, S_needed).
+
+    Windows that break Theorem 2's assumptions (m <= P and q + m <= W P) are skipped; the layer job
+    length is q = (v0 + v1 (W + 1)) / layers.
+    """
+    fit = [W for W in windows if m <= P and (v0 + v1 * (W + 1)) / layers + m <= W * P]
+    if not fit:
+        return False, None, np.inf
+    s, W = min((startup(alpha, W, F, J, P, m, v0, v1), W) for W in fit)
     return s <= S + 1e-9, W, s
 
 
@@ -35,11 +42,21 @@ def rate(W, F, rho, m, v0, v1):
     return ok / (W + 1) + rho * bad
 
 
-def max_flash_time(P, rho, m, v0, v1):
-    """Closed form: largest F with rate(W*) <= P (continuous window, drafting hidden behind reads)."""
-    c = m + v1
-    y = np.sqrt(P + m * (1 + rho)) - np.sqrt(c)
-    return max(0.0, float(y * y / rho - v0 - m)) if P > v1 + rho * v1 and y > 0 else 0.0
+def max_flash_time(P, rho, m, v0, v1, hi=512):
+    """Largest F for which some integer window has rate(W) <= P (bisection; rate grows with F)."""
+    ok = lambda F: min(rate(W, F, rho, m, v0, v1) for W in range(1, hi + 1)) <= P
+    if m > P or not ok(0.0):
+        return 0.0
+    a, b = 0.0, P / rho + P * hi
+    for _ in range(60):
+        c = (a + b) / 2
+        a, b = (c, b) if ok(c) else (a, c)
+    return a
+
+
+def max_flash_time_closed(P, rho, m, v0, v1):
+    """Corollary 1: the same limit for a continuous window; valid when the result is >= W* m."""
+    return float((np.sqrt(P + m * (1 + rho)) - np.sqrt(m + v1)) ** 2 / rho - v0 - m)
 
 
 def rejection_curve(traces, n, cover=1.0):

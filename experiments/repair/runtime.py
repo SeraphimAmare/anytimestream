@@ -101,7 +101,8 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
                     else:
                         r = i < len(toks)
                         del toks[i:], ready[i:]
-                        toks.append(y); ready.append(t); status[i] = "cert"; v = i + 1; dl = 0
+                        toks.append(y); ready.append(t); v = i + 1; dl = 0
+                        status[i] = "cert" if mode != "repair" or t <= due(i) else "late_ok"
                         if r:
                             st["rej"] += 1; break
                     if mode != "repair": ready[i] = t
@@ -142,9 +143,9 @@ seq = (ps[0][0] * 10)[:300]; kv = KV(net, 512); net.extend(seq, kv, 0, bits)
 
 @torch.inference_mode()
 def draft_layers():
-    x = net.emb[torch.tensor(seq[-1:], device="cuda")]
+    x = net.emb[torch.tensor(seq[-2:], device="cuda")]       # two tokens: the longest draft step (after a bonus token)
     for l in range(L):
-        x = net.mlp(l, net.attn(l, x, kv, 299), net.ffn[bits][l]); torch.cuda.current_stream().synchronize()
+        x = net.mlp(l, net.attn(l, x, kv, 298), net.ffn[bits][l]); torch.cuda.current_stream().synchronize()
     return net.head(x).argmax().item()
 
 
@@ -177,9 +178,8 @@ F0 = sum(rd.times[-L:]); S = float(np.ceil(3 * F0 / P)) * P
 print(f"disk {np.mean(rd.io)/np.mean(rd.times):.2f} of read time; draft {st0['m']*1e3:.1f} ms (bound {mb*1e3:.1f}), layer job {np.median(q1)*1e3:.2f} ms (bound {qmax*1e3:.1f}), sweep read {F0:.2f} s "
       f"= {sum(net.ffn_bytes)/F0/1e9:.2f} GB/s, S {S:.1f}s", flush=True)
 for cond in ("quiet", "interference"):
-    if cond == "interference":
-        h = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hog.py"), path])
     for mode in ("repair", "hold"):
+        h = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hog.py"), path]) if cond == "interference" else None   # same random sequence for each mode
         st = dict(st0, F=F0, C=F0, rej=2.0, seen=20.0)
         n0 = len(rd.times)
         for i in range(KP):
@@ -189,7 +189,7 @@ for cond in ("quiet", "interference"):
         sw = [sum(ts[a:a + L]) for a in range(0, len(ts) - L, L)]
         print(cond, mode, {k: round(float(np.mean([r[k] for r in rows if r["cond"] == cond and r["mode"] == mode])), 4)
               for k in ("cert", "late_ok", "dev", "late", "pause", "longest", "sweeps", "drafts", "over_layer", "over_draft", "over_max")}, "sweep read s med/max", round(np.median(sw), 2), round(max(sw), 2), flush=True)
+        if h: h.kill(); h.wait()
         rows.append({"cond": cond, "mode": mode, "sweep_read": [round(a, 3) for a in sw]})
-    if cond == "interference": h.kill()
 save(out, {"model": name, "bits": bits, "P": P, "S": S, "N": N, "F0": F0, "st": st0, "mb": mb, "qmax": qmax, "rows": rows})
 os.remove(path); os._exit(0)

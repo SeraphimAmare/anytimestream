@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from anytimestream.analysis import certify, max_flash_time, rate, rejection_curve, startup
+from anytimestream.analysis import certify, max_flash_time, max_flash_time_closed, rate, rejection_curve, startup
 from anytimestream.repair import Timing, TraceOracle, playback, simulate
 
 
@@ -71,7 +71,7 @@ def test_certified_means_exact(seed):
     bad[0] = False
     F, L = rng.uniform(.2, 8), int(rng.integers(1, 30))
     alpha = rejection_curve([bad], N - 1)
-    ok, W, S = certify(alpha, P, np.inf, F, 0.0, m, v0, v1)
+    ok, W, S = certify(alpha, P, np.inf, F, 0.0, m, v0, v1, layers=L)
     if seed % 2:
         W = int(rng.integers(1, 20))                          # any window, not just the best one
         S = startup(alpha, W, F, 0.0, P, m, v0, v1)
@@ -83,8 +83,8 @@ def test_certified_means_exact(seed):
 def test_closed_form_matches_search():
     for rho in (.03, .1, .2):
         F = max_flash_time(1.0, rho, .1, .1, .01)
-        g = min(rate(W, F, rho, .1, .1, .01) for W in np.linspace(1, 200, 20000))
-        assert abs(g - 1.0) < 1e-3
+        assert max_flash_time_closed(1.0, rho, .1, .1, .01) == pytest.approx(F, rel=.02)
+        assert min(rate(W, F, rho, .1, .1, .01) for W in range(1, 200)) <= 1 + 1e-9
 
 
 @pytest.mark.parametrize("seed", range(100))

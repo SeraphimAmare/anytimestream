@@ -3,7 +3,7 @@ Times in periods. Even prompts calibrate the curve; odd prompts test it."""
 import json, os, sys
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-from anytimestream.analysis import certify, conforms, max_flash_time, rejection_curve
+from anytimestream.analysis import certify, conforms, max_flash_time, max_flash_time_closed, rejection_curve
 from anytimestream.repair import Timing, TraceOracle, simulate
 d = json.load(open(sys.argv[1]))
 m, v0, v1, L = .12, .12, .01, d["layers"]
@@ -25,13 +25,13 @@ for temp in (None, .7):
         for t in tr: t[0] = False
         cal, tst = tr[::2], tr[1::2]
         rho = float(np.mean(np.concatenate(tr)))
-        res = {"rho": rho, "n": len(tr), "tokens": int(sum(map(len, tr))), "F_star": max_flash_time(1.0, rho, m, v0, v1), "grid": []}
+        res = {"rho": rho, "n": len(tr), "tokens": int(sum(map(len, tr))), "F_star": max_flash_time(1.0, rho, m, v0, v1), "F_closed": max_flash_time_closed(1.0, rho, m, v0, v1), "grid": []}
         for cover in (1.0, .9):
             alpha = rejection_curve(cal, 255, cover)
             for S in (5, 10, 20, 40):
                 lo = 0
                 for F in np.arange(.1, 40, .1):
-                    ok, w, _ = certify(alpha, 1.0, S, F, 0, m, v0, v1, WS)
+                    ok, w, _ = certify(alpha, 1.0, S, F, 0, m, v0, v1, WS, L)
                     if not ok: break
                     lo, W = float(F), w
                 conf = [conforms(t, alpha) for t in tst]
@@ -46,7 +46,7 @@ for temp in (None, .7):
                                     "exact_test": float(np.mean(ex)) if ex else None, "conform": float(np.mean(conf)),
                                     "violations": int(sum(c and not e for c, e in zip(conf, ex)))})
         out["bits"][b + ("" if temp is None else "@0.7")] = res
-        print(b, temp, {k: v for k, v in res.items() if k != "grid"})
+        print(b, temp, flush=True); print( {k: v for k, v in res.items() if k != "grid"})
         for g in res["grid"]: print("   ", g)
 os.makedirs(os.path.dirname(sys.argv[2]), exist_ok=True)
 json.dump(out, open(sys.argv[2], "w"), indent=1)
