@@ -110,7 +110,7 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
             if dl == 0:
                 full = p + toks; n0 = 0; c = kd.toks
                 while n0 < min(len(c), len(full) - 1) and c[n0] == full[n0]: n0 += 1
-                dx, dp = net.emb[torch.tensor(full[n0:], device="cuda")], n0
+                dx, dp, kd.toks = net.emb[torch.tensor(full[n0:], device="cuda")], n0, c[:n0]
             dx = net.mlp(dl, net.attn(dl, dx, kd, dp), net.ffn[bits][dl]); dl += 1
             if dl == L:
                 toks.append(int(net.head(dx[-1:]).argmax())); kd.toks = full; dl = 0; nd += 1
