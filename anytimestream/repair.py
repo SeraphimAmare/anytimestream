@@ -72,7 +72,7 @@ class TraceOracle:
 def window_star(F, rho, m, v0, v1, lo=1, hi=64):
     """Window that minimises the per-token time bound (docs/REPAIR.md, Eq. 5)."""
     rho = max(rho, 1e-4)
-    return int(min(hi, max(lo, round(math.sqrt((F + v0) / (rho * (2 * m + v1)))))))
+    return int(min(hi, max(lo, round(math.sqrt((F + v0) / (rho * (2 * m + v1)))) - 1)))
 
 
 def simulate(oracle, N, P, S, tm, read_time, W=8, mode="repair", skip_ahead=True, rho0=0.1,

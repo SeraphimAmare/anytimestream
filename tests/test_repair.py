@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from anytimestream.analysis import certify, rate, max_flash_time, rejection_curve
+from anytimestream.analysis import certify, max_flash_time, rate, rejection_curve, startup
 from anytimestream.repair import Timing, TraceOracle, playback, simulate
 
 
@@ -70,14 +70,14 @@ def test_certified_means_exact(seed):
     bad = rng.random(N) < rho_true
     bad[0] = False
     F, L = rng.uniform(.2, 8), int(rng.integers(1, 30))
-    curve = rejection_curve([bad], np.linspace(.005, .4, 30))
-    ok, best = certify(P, np.inf, F, 0.0, curve, m, v0, v1)
-    if not ok:
-        pytest.skip('not certifiable')
+    alpha = rejection_curve([bad], N - 1)
+    ok, W, S = certify(alpha, P, np.inf, F, 0.0, m, v0, v1)
+    if seed % 2:
+        W = int(rng.integers(1, 20))                          # any window, not just the best one
+        S = startup(alpha, W, F, 0.0, P, m, v0, v1)
     tm = Timing(m=m, v0=v0, v1=v1, layers=L)
-    for o in (TraceOracle(bad),):
-        r = simulate(o, N, P, best["S"], tm, lambda s: F / L, W=best["W"])
-        assert all(s == "cert" for s in r.status)
+    r = simulate(TraceOracle(bad), N, P, S, tm, lambda s: F / L, W=W)
+    assert all(s == "cert" for s in r.status)
 
 
 def test_closed_form_matches_search():
