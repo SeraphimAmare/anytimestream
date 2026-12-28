@@ -1,7 +1,7 @@
 """Schedulability test for exact streaming (docs/REPAIR.md, Theorem 2).
 
-Inputs: draft step m, sweep compute v0 + v1 per position, flash read curve (any k consecutive sweeps
-read for at most k*F + J seconds), and a rejection curve alpha: tokens 1..n hold at most alpha(n)
+Inputs: draft step m, sweep compute v0 + v1 per position, flash reads (a sweep reads for at most F
+seconds, apart from excesses that add up to at most J), and a rejection curve alpha: tokens 1..n hold at most alpha(n)
 positions where the draft disagrees with the full model. If the test passes, every token is
 verified or repaired before it is consumed, so the reader sees exactly the full model's text.
 """
@@ -12,9 +12,15 @@ def startup(alpha, W, F, J, P, m, v0, v1):
     """Smallest start-up delay S that the test accepts. alpha[n-1] bounds rejections in tokens 1..n."""
     a = np.asarray(alpha, float)
     n = np.arange(1, len(a) + 1)
-    G = F + v0 + v1 * (W + 1)
-    done = (n / (W + 1) + 1 + a) * G + J + m * (n + 2 * W * (1 + a))
+    ok, bad = cycles(W, F, m, v0, v1)
+    done = m * W + (n / (W + 1) + 1) * ok + a * bad + J
     return float(max(0.0, (done - n * P).max()))
+
+
+def cycles(W, F, m, v0, v1):
+    """Longest launch-to-launch time after a sweep without / with a rejection."""
+    V = v0 + v1 * (W + 1)
+    return V + max(F + m, (W + 1) * m), V + F + (W + 1) * m
 
 
 def certify(alpha, P, S, F, J, m, v0, v1, windows=range(1, 65)):
@@ -25,16 +31,15 @@ def certify(alpha, P, S, F, J, m, v0, v1, windows=range(1, 65)):
 
 def rate(W, F, rho, m, v0, v1):
     """Long-run seconds per certified token in the bound, for rejections at rate rho."""
-    return (1 / (W + 1) + rho) * (F + v0 + v1 * (W + 1)) + m * (1 + 2 * W * rho)
+    ok, bad = cycles(W, F, m, v0, v1)
+    return ok / (W + 1) + rho * bad
 
 
 def max_flash_time(P, rho, m, v0, v1):
-    """Closed form: largest sweep read time F with rate(W*) <= P (continuous window)."""
-    a, c = m + v1 - 2 * rho * m, 2 * m + v1
-    if P <= a:
-        return 0.0
-    y = np.sqrt(P - a + c) - np.sqrt(c)
-    return max(0.0, float(y * y / rho - v0))
+    """Closed form: largest F with rate(W*) <= P (continuous window, drafting hidden behind reads)."""
+    c = m + v1
+    y = np.sqrt(P + m * (1 + rho)) - np.sqrt(c)
+    return max(0.0, float(y * y / rho - v0 - m)) if P > v1 + rho * v1 and y > 0 else 0.0
 
 
 def rejection_curve(traces, n, cover=1.0):

@@ -10,7 +10,7 @@ tok, net = load(name, (bits,))
 eos = tok.eos_token_id
 tm = Timing(m=0.12, v0=0.12, v1=0.01, layers=net.L)
 cfgs = [(F, fl) for F in (2, 4, 8, 16, 32) for fl in ("steady", "bursty")]
-POL = {"repair": dict(W="auto"), "repair-noskip": dict(W="auto", skip_ahead=False), "hold": dict(W="auto", mode="hold")}
+POL = {"repair": dict(W="auto"), "repair-w6": dict(W=6), "repair-skip": dict(W="auto", skip_ahead=True), "hold": dict(W="auto", mode="hold")}
 
 
 def flash(kind, F, L, seed):

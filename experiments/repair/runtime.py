@@ -64,16 +64,15 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
     toks, status, ready, v, active = [first[0]], ["cert"] + [None] * (N - 1), [0.0], 1, False
     torch.cuda.current_stream().synchronize(); T0 = time.perf_counter(); now = lambda: time.perf_counter() - T0
     due = lambda i: S + i * P
-    sw = 0; over = [0, 0, 0.0]; nd = 0; slen = []; wins = []; x = None; C = st["C"]
+    sw = 0; dl = 0; dx = None; over = [0, 0, 0.0]; nd = 0; slen = []; wins = []; x = None; C = st["C"]
     while v < N:
         t, h = now(), len(toks)
         W = window_star(st["F"], st["rej"] / st["seen"], st["m"], st["v0"], st["v1"], hi=48)
-        base = max(v, int(np.ceil((t + C - S) / P))) if mode == "repair" else v
-        goal = min(N, base + W); cap = min(N, goal + W)
+        goal = min(N, v + W); cap = min(N, goal + W + 1)
         launch = active or h >= goal
         ww = w if active else max(0, goal - v)
         q = qb(ww + 1)
-        guard = due(h) - q - mb if (h < N and mode == "repair") else 1e9
+        guard = due(h) - q - mb * (1 - dl / L) if (h < N and mode == "repair") else 1e9
         j = js[0]
         if launch and j in rd.w and t <= guard:
             if not active:
@@ -102,14 +101,23 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
                     else:
                         r = i < len(toks)
                         del toks[i:], ready[i:]
-                        toks.append(y); ready.append(t); status[i] = "cert"; v = i + 1
+                        toks.append(y); ready.append(t); status[i] = "cert"; v = i + 1; dl = 0
                         if r:
                             st["rej"] += 1; break
                     if mode != "repair": ready[i] = t
                     v = i + 1
-        elif h < N and (h < cap or t >= guard):
-            toks.append(int(net.forward(p + toks, kd, bits, last_only=True)[-1].argmax()))
-            ready.append(now()); z = now() - t; over[1] += z > mb; over[2] = max(over[2], z / mb); nd += 1
+        elif h < N and (dl or h < cap or t >= guard):          # one layer of the draft step
+            if dl == 0:
+                full = p + toks; n0 = 0; c = kd.toks
+                while n0 < min(len(c), len(full) - 1) and c[n0] == full[n0]: n0 += 1
+                dx, dp = net.emb[torch.tensor(full[n0:], device="cuda")], n0
+            dx = net.mlp(dl, net.attn(dl, dx, kd, dp), net.ffn[bits][dl]); dl += 1
+            if dl == L:
+                toks.append(int(net.head(dx[-1:]).argmax())); kd.toks = full; dl = 0; nd += 1
+                ready.append(now())
+            else:
+                torch.cuda.current_stream().synchronize()
+            z = now() - t; b = mb / L + (0.004 if dl == 0 else 0); over[1] += z > b; over[2] = max(over[2], z / b)
         else:
             with rd.cv:
                 if j not in rd.w or not launch:
@@ -130,7 +138,17 @@ def lat(f, k=60):
 ps = prompts(tok, "mtbench", 40)
 rd = Reader(); rd.start(); js = [0]
 seq = (ps[0][0] * 10)[:300]; kv = KV(net, 512); net.extend(seq, kv, 0, bits)
-m_s = lat(lambda: net.forward(seq, kv, bits, last_only=True).argmax().item())
+
+
+@torch.inference_mode()
+def draft_layers():
+    x = net.emb[torch.tensor(seq[-1:], device="cuda")]
+    for l in range(L):
+        x = net.mlp(l, net.attn(l, x, kv, 299), net.ffn[bits][l]); torch.cuda.current_stream().synchronize()
+    return net.head(x).argmax().item()
+
+
+m_s = lat(draft_layers)
 one = lambda w: lat(lambda: net.mlp(1, net.attn(1, net.emb[:w].clone(), kv, 300 - w), net.ffn[bits][1]))
 q1, q48 = one(1), one(48)
 mb = float(m_s.max() * 1.5); qmax = float(max(q1.max(), q48.max()) * 2 + 0.003)

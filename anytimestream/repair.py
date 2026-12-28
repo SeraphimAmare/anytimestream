@@ -6,12 +6,13 @@ Token t is due at  d_t = S + t * P  (a reader or a speech engine takes one token
 * optional:  the full model, streamed layer by layer from flash, checks a window of drafted tokens
   in one *sweep* and repairs the first wrong one, if that token has not been consumed yet.
 
-Two resources: one compute unit (non-preemptive jobs: a draft step, or one layer of a sweep) and one
-flash device that reads layers in order into `buffers` RAM slots. Because every sweep needs the same
+Two resources: one compute unit, whose non-preemptive jobs are single layers (of a draft step or of a
+sweep, so a sweep's layer can run between two layers of a draft), and one flash device that reads layers in order into `buffers` RAM slots. Because every sweep needs the same
 weights, flash can prefetch the next sweep's first layers before its token window is known.
 
 Dispatch rule (the gate). With n the next token not drafted yet, a verification job of length q may
-start at time x only if   x + q + m <= d_n.   Otherwise the drafter runs. This is what makes the
+start at time x only if   x + q + m' <= d_n,   with m' the time token n's draft still needs. Otherwise
+the drafter runs. This is what makes the
 stream stall-free for any flash behaviour (docs/REPAIR.md, Theorem 1).
 
 `simulate` is a discrete-event model of that runtime. Token content comes from an oracle, so the
@@ -25,7 +26,7 @@ EPS = 1e-9
 
 @dataclass
 class Timing:
-    m: float                 # seconds per draft step
+    m: float                 # seconds per draft step (all layers)
     v0: float                # fixed compute per sweep (all layers)
     v1: float                # compute per verified position (all layers)
     layers: int = 28
@@ -72,15 +73,16 @@ class TraceOracle:
 def window_star(F, rho, m, v0, v1, lo=1, hi=64):
     """Window that minimises the per-token time bound (docs/REPAIR.md, Eq. 5)."""
     rho = max(rho, 1e-4)
-    return int(min(hi, max(lo, round(math.sqrt((F + v0) / (rho * (2 * m + v1)))) - 1)))
+    return int(min(hi, max(lo, round(math.sqrt((F + v0 + m) / (rho * (m + v1)))) - 1)))
 
 
-def simulate(oracle, N, P, S, tm, read_time, W=8, mode="repair", skip_ahead=True, rho0=0.1,
+def simulate(oracle, N, P, S, tm, read_time, W=8, mode="repair", skip_ahead=False, rho0=0.1,
              F0=None, eos=None):
     """Run one response of N tokens. Token 0 comes from the prompt's own (full-model) prefill at time 0.
 
     read_time(start) -> seconds to read one layer when the read starts at `start`.
     W: window (drafted tokens per sweep), or "auto" to track W* online.
+    skip_ahead: also cover tokens that will be read before the sweep ends (ablation; no clear gain).
     mode: "repair"  show every token at its due time, repair until then (ours)
           "hold"    show a token only once verified (throughput-style flash speculative decoding)
           "ar"      hold with an empty window (one sweep per token)
@@ -93,6 +95,7 @@ def simulate(oracle, N, P, S, tm, read_time, W=8, mode="repair", skip_ahead=True
     status = ["cert"] + [None] * (N - 1)
     v, t = 1, 0.0
     active, e, start, w = False, 0, 0.0, 0
+    left = 0                 # layers left in the draft step in progress (0: none)
     j, done = 0, {}          # j: global index of the next sweep-layer job
     fin_prev = 0.0
     fin = {}
@@ -118,13 +121,13 @@ def simulate(oracle, N, P, S, tm, read_time, W=8, mode="repair", skip_ahead=True
         if mode == "repair" and skip_ahead:
             base = max(v, math.ceil((t + C_hat - S) / P - EPS))
         goal = min(N, base + win)                       # drafted tokens wanted before a sweep starts
-        cap = min(N, goal + win) if win else v
+        cap = min(N, goal + win + 1) if win else v
         launch = active or h >= goal
         ww = w if active else max(0, goal - v)
         q = (tm.v0 + tm.v1 * (ww + 1)) / L
         arr = arrival(j) if launch else math.inf
         can_draft = h < N
-        guard = due(h) - q - m if (can_draft and mode == "repair") else math.inf
+        guard = due(h) - q - (left or L) * m / L if (can_draft and mode == "repair") else math.inf
 
         if launch and arr <= t + EPS and t <= guard + EPS:
             if not active:
@@ -154,6 +157,7 @@ def simulate(oracle, N, P, S, tm, read_time, W=8, mode="repair", skip_ahead=True
                             del toks[i:], ready[i:]
                             toks.append(p)
                             ready.append(t)
+                            left = 0                # the draft in progress is stale
                             status[i] = "cert"
                             v = i + 1
                             rej += 1
@@ -162,6 +166,7 @@ def simulate(oracle, N, P, S, tm, read_time, W=8, mode="repair", skip_ahead=True
                     else:
                         toks.append(p)
                         ready.append(t)
+                        left = 0
                         status[i] = "cert"
                     if mode != "repair":
                         ready[i] = t
@@ -169,11 +174,19 @@ def simulate(oracle, N, P, S, tm, read_time, W=8, mode="repair", skip_ahead=True
                 if eos is not None and eos in toks[:v]:
                     N = toks.index(eos) + 1         # the verified text has ended
                     del status[N:]
-        elif can_draft and (h < cap or t >= guard - EPS):
-            toks.append(oracle.draft(toks))
-            t += m
-            ready.append(t)
-            res.drafts += 1
+        elif can_draft and (left or h < cap or t >= guard - EPS):
+            left = left or L
+            k = left                                # run layers until the sweep's next layer has arrived
+            if launch and t < guard - EPS and arr > t:
+                k = min(left, max(1, math.ceil((arr - t) * L / m - EPS)))
+            elif launch and t < guard - EPS:
+                k = 1
+            left -= k
+            t += k * m / L
+            if left == 0:
+                toks.append(oracle.draft(toks))
+                ready.append(t)
+                res.drafts += 1
         else:
             nxt = min(arr, guard)
             if not math.isfinite(nxt):

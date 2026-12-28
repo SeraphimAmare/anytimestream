@@ -85,3 +85,22 @@ def test_closed_form_matches_search():
         F = max_flash_time(1.0, rho, .1, .1, .01)
         g = min(rate(W, F, rho, .1, .1, .01) for W in np.linspace(1, 200, 20000))
         assert abs(g - 1.0) < 1e-3
+
+
+@pytest.mark.parametrize("seed", range(100))
+def test_certified_means_exact_with_bursts(seed):
+    """Same as above with reads that exceed F by a total of J."""
+    rng = np.random.default_rng(9000 + seed)
+    N, L, P = 150, int(rng.integers(1, 12)), 1.0
+    m, v0, v1, F, W = rng.uniform(.02, .3), rng.uniform(0, .5), rng.uniform(0, .05), rng.uniform(.2, 5), int(rng.integers(1, 15))
+    bad = np.zeros(N, bool)
+    bad[rng.integers(1, N, int(rng.integers(0, 25)))] = True
+    J = rng.uniform(0, 20)
+    extra = {int(k): x for k, x in zip(rng.integers(0, 60 * L, 5), rng.dirichlet(np.ones(5)) * J)}
+    calls = [0]
+    def read(s):
+        calls[0] += 1
+        return F / L + extra.pop(calls[0], 0.0)
+    S = startup(rejection_curve([bad], N - 1), W, F, J, P, m, v0, v1)
+    r = simulate(TraceOracle(bad), N, P, S, Timing(m=m, v0=v0, v1=v1, layers=L), read, W=W, F0=F)
+    assert all(s == "cert" for s in r.status)
