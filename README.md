@@ -45,6 +45,9 @@ before their due times. The price is a start-up delay of 6.8 s (0.5B) and 30.2 s
 simulation. **Overload:** repairing beats refining each token before release up to about 4 periods per sweep, is on par
 at 8 to 16, and loses at 32.
 
+**Draft error rates** (4 bit / 3 bit): 6.7% / 14.4% for 0.5B, 4.8% / 10.5% for 1.5B, 6.1% / 43.6% for 3B. Simple rounding
+breaks down at 3 bits on the 3B model.
+
 Caveats: cloud GPU and disk, not a phone; compute bounds are measured, and 5 to 7% of layer jobs exceeded them; simple
 round-to-nearest drafts; few prompts. See the paper's limitations section.
 
