@@ -19,7 +19,7 @@ def timeit(f, k=20):
 
 
 for kind in ("gsm8k", "mtbench"):
-    for pi, (p, _) in enumerate(prompts(tok, kind, 50)):
+    for pi, (p, _) in enumerate(prompts(tok, kind, int(os.environ.get("PROMPTS", 50)))):
         for temp in ((None, 0.7) if "--sample" in sys.argv else (None,)):
             noise = None
             if temp:
