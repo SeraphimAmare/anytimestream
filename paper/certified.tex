@@ -1,0 +1,9 @@
+\subsection{Does a certified setting hold on hardware?}
+\begin{table}[t]\centering\caption{Prototype with window $W$ and start-up delay $S$ chosen by the test (4-bit draft). Times in seconds.}\label{tab:cert}
+\setlength{\tabcolsep}{3.6pt}\begin{tabular}{@{}lcccccrc@{}}\toprule
+ & & sweep read & & & & & certified\\
+Model & $P$ & median / max & $F$ & $W$ & $S$ & responses & (\%)\\\midrule
+\tabinput{tab_cert}\bottomrule\end{tabular}\end{table}
+Finally, we let the test choose the settings. The rejection curve comes from the calibration traces of other prompts. $F$ is 1.1 times the slowest of about ten warm-up sweeps, $J=F$, and the compute times are measured with a margin. The policy is exactly the one analysed. Table~\ref{tab:cert} shows the outcome: all $\cAllS$ responses of the 0.5B model and all $\cAllM$ of the 1.5B model were certified token by token before they were due.
+
+Two remarks keep this in proportion. First, the inputs were not true bounds: the slowest sweep read for \cRS~s instead of \cFS~s (0.5B) and \cRM~s instead of \cFM~s (1.5B), and the largest sweep compute was up to 25\% above its estimate. The pessimism of the test absorbed these errors. Second, certainty has a price. The start-up delay is \cSS~s for the small model and \cSM~s for the 1.5B model, which is too long for a chat. The test covers the hardest calibration response and the slowest reads at once. A shorter sweep, from 8-bit weights on flash or from skipping unused neurons, would shrink it directly.
