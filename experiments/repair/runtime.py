@@ -1,5 +1,7 @@
 """Wall-clock runtime: FFN weights are really read from disk (O_DIRECT) while tokens are due in real time.
-usage: runtime.py MODEL BITS OUT PERIOD_S [NPROMPTS] [--dir DIR]"""
+usage: runtime.py MODEL BITS OUT PERIOD_S [NPROMPTS] [--dir DIR] [--certify CALIB.json]
+--certify: take window and start-up delay from the schedulability test (rejection curve from CALIB's traces of other
+prompts, timing bounds measured here), run with them, and check that every token is certified."""
 import subprocess, threading
 import numpy as np
 from common import *
@@ -64,10 +66,10 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
     toks, status, ready, v, active = [first[0]], ["cert"] + [None] * (N - 1), [0.0], 1, False
     torch.cuda.current_stream().synchronize(); T0 = time.perf_counter(); now = lambda: time.perf_counter() - T0
     due = lambda i: S + i * P
-    sw = 0; dl = 0; dx = None; over = [0, 0, 0.0]; nd = 0; slen = []; wins = []; x = None; C = st["C"]
+    sw = 0; dl = 0; vc = 0.0; dc = 0.0; Vm = 0.0; dm = 0.0; dx = None; over = [0, 0, 0.0]; nd = 0; slen = []; wins = []; x = None; C = st["C"]
     while v < N:
         t, h = now(), len(toks)
-        W = window_star(st["F"], st["rej"] / st["seen"], st["m"], st["v0"], st["v1"], hi=48)
+        W = st["W"] if "W" in st else window_star(st["F"], st["rej"] / st["seen"], st["m"], st["v0"], st["v1"], hi=48)
         goal = min(N, v + W); cap = min(N, goal + W + 1)
         launch = active or h >= goal
         ww = w if active else max(0, goal - v)
@@ -87,9 +89,9 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
             with rd.cv:
                 del rd.w[j]
             rd.free.release(); js[0] += 1
-            z = now() - t; over[0] += z > q; over[2] = max(over[2], z / q)
+            z = now() - t; vc += z; over[0] += z > q; over[2] = max(over[2], z / q)
             if l == L - 1:
-                t = now(); active = False; sw += 1; slen.append(round(t - t_s, 3)); wins.append(w)
+                t = now(); active = False; sw += 1; Vm = max(Vm, vc); vc = 0.0; slen.append(round(t - t_s, 3)); wins.append(w)
                 C = st["C"] = 0.7 * st["C"] + 0.3 * (t - t_s); st["F"] = 0.8 * st["F"] + 0.2 * sum(rd.times[-L:])
                 for i, y in zip(range(v, e + 1), preds):
                     if i >= N: break
@@ -109,7 +111,7 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
                     v = i + 1
         elif h < N and (dl or h < cap or t >= guard):          # one layer of the draft step
             if dl == 0:
-                full = p + toks; n0 = 0; c = kd.toks
+                dc = 0.0; full = p + toks; n0 = 0; c = kd.toks
                 while n0 < min(len(c), len(full) - 1) and c[n0] == full[n0]: n0 += 1
                 dx, dp, kd.toks = net.emb[torch.tensor(full[n0:], device="cuda")], n0, c[:n0]
             dx = net.mlp(dl, net.attn(dl, dx, kd, dp), net.ffn[bits][dl]); dl += 1
@@ -118,7 +120,9 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
                 ready.append(now())
             else:
                 torch.cuda.current_stream().synchronize()
-            z = now() - t; b = mb / L + (0.004 if dl == 0 else 0); over[1] += z > b; over[2] = max(over[2], z / b)
+            z = now() - t; dc += z; b = mb / L + (0.004 if dl == 0 else 0)
+            if dl == 0: dm = max(dm, dc)
+            over[1] += z > b; over[2] = max(over[2], z / b)
         else:
             with rd.cv:
                 if j not in rd.w or not launch:
@@ -126,7 +130,7 @@ def serve(rd, js, p, first, mode, S, mb, qb, st):
     pb = playback(ready[:N], P, S)
     return {"cert": status.count("cert"), "late_ok": status.count("late_ok"), "dev": status.count("dev"),
             **pb, "sweeps": sw, "over_layer": over[0], "over_draft": over[1], "over_max": round(over[2], 2),
-            "drafts": nd, "slen": slen, "wins": wins, "status": "".join({"cert": "c", "late_ok": "l", "dev": "d"}[s] for s in status[:N])}
+            "drafts": nd, "V_max": round(Vm, 4), "m_max": round(dm, 4), "slen": slen, "wins": wins, "status": "".join({"cert": "c", "late_ok": "l", "dev": "d"}[s] for s in status[:N])}
 
 
 def lat(f, k=60):
@@ -177,10 +181,24 @@ for i in range(KP): first[i] = prefill(serve_ps[i])
 F0 = sum(rd.times[-L:]); S = float(np.ceil(3 * F0 / P)) * P
 print(f"disk {np.mean(rd.io)/np.mean(rd.times):.2f} of read time; draft {st0['m']*1e3:.1f} ms (bound {mb*1e3:.1f}), layer job {np.median(q1)*1e3:.2f} ms (bound {qmax*1e3:.1f}), sweep read {F0:.2f} s "
       f"= {sum(net.ffn_bytes)/F0/1e9:.2f} GB/s, S {S:.1f}s", flush=True)
-for cond in ("quiet", "interference"):
-    for mode in ("repair", "hold"):
+cert = None
+if "--certify" in sys.argv:
+    from anytimestream.analysis import certify, rejection_curve
+    d = json.load(open(sys.argv[sys.argv.index("--certify") + 1]))
+    alpha = rejection_curve([[c == "1" for c in r[str(bits)]] for r in d["traces"]
+                             if r["temp"] is None and not (r["set"] == "mtbench" and r["i"] < KP)], N - 1)
+    while len(rd.times) < 12 * L: prefill(serve_ps[0])
+    sw = [sum(rd.times[a:a + L]) for a in range(L, len(rd.times) - L, L)]
+    F = 1.1 * max(sw); J = F                                       # read curve: worst sweep seen, plus one sweep of bursts
+    m_b, V_b = 1.25 * float(m_s.max()), 2.0 * L * float(np.median(q48))
+    ok, W, need = certify(alpha, P, 1e9, F, J, m_b, V_b, 0.0, range(1, 49), L)
+    cert = dict(ok=bool(ok and np.isfinite(need) and need < 60), W=W, S=need, F=F, J=J, m=m_b, V=V_b, alpha_end=int(alpha[-1]))
+    print("certify", {k: round(v, 4) if isinstance(v, float) else v for k, v in cert.items()}, flush=True)
+    S = need
+for cond in (("quiet",) if cert else ("quiet", "interference")):
+    for mode in (("repair",) if cert else ("repair", "hold")):
         h = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), "hog.py"), path]) if cond == "interference" else None   # same random sequence for each mode
-        st = dict(st0, F=F0, C=F0, rej=2.0, seen=20.0)
+        st = dict(st0, F=F0, C=F0, rej=2.0, seen=20.0, **({"W": W} if cert else {}))
         n0 = len(rd.times)
         for i in range(KP):
             r = serve(rd, js, serve_ps[i], first[i], mode, S, mb, lambda w: qmax, st)
@@ -188,8 +206,8 @@ for cond in ("quiet", "interference"):
         ts = rd.times[n0:]
         sw = [sum(ts[a:a + L]) for a in range(0, len(ts) - L, L)]
         print(cond, mode, {k: round(float(np.mean([r[k] for r in rows if r["cond"] == cond and r["mode"] == mode])), 4)
-              for k in ("cert", "late_ok", "dev", "late", "pause", "longest", "sweeps", "drafts", "over_layer", "over_draft", "over_max")}, "sweep read s med/max", round(np.median(sw), 2), round(max(sw), 2), flush=True)
+              for k in ("cert", "late_ok", "dev", "late", "pause", "longest", "sweeps", "drafts", "over_layer", "over_draft", "over_max", "V_max", "m_max")}, "sweep read s med/max", round(np.median(sw), 2), round(max(sw), 2), flush=True)
         if h: h.kill(); h.wait()
         rows.append({"cond": cond, "mode": mode, "sweep_read": [round(a, 3) for a in sw]})
-save(out, {"model": name, "bits": bits, "P": P, "S": S, "N": N, "F0": F0, "st": st0, "mb": mb, "qmax": qmax, "rows": rows})
+save(out, {"model": name, "bits": bits, "P": P, "S": S, "N": N, "F0": F0, "st": st0, "mb": mb, "qmax": qmax, "certify": cert, "rows": rows})
 os.remove(path); os._exit(0)
