@@ -230,6 +230,7 @@ INPUT ./certified.tex
 INPUT ./certified.tex
 INPUT ./certified.tex
 INPUT certified.tex
+INPUT tab_cert.tex
 INPUT ./limits.tex
 INPUT ./limits.tex
 INPUT ./limits.tex

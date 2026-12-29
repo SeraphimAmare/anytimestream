@@ -28,7 +28,25 @@ as a deadline (Andes, Etalon, TokenFlow), releasing unverified drafts as a fallb
 
 ## Results
 
-RESULTS_TABLE
+**Real disk reads, tokens due in real time** (Qwen2.5-1.5B, 5 tokens per second, Colab T4, 6 prompts x 160 tokens per row).
+"Hold" shows a token only once it is verified.
+
+| Draft | Disk | Hold: pauses per response | AnytimeStream: pauses | Verified before read | Differs from full model |
+|---|---|---|---|---|---|
+| 4 bit | quiet | 3.8 s | 0 | 88% | 1.6% |
+| 4 bit | interference | 9.3 s | 0 | 76% | 3.2% |
+| 3 bit | quiet | 16.9 s | 0 | 64% | 7.8% |
+| 3 bit | interference | 31.6 s | 0 | 45% | 12.8% |
+
+**Settings chosen by the schedulability test:** all 16 responses (0.5B and 1.5B models) were verified token by token
+before their due times. The price is a start-up delay of 6.8 s (0.5B) and 30.2 s (1.5B).
+
+**Test vs simulation:** never wrong on held-out responses, and it admits 47 to 79% of the flash slowdown that works in
+simulation. **Overload:** repairing beats refining each token before release up to about 4 periods per sweep, is on par
+at 8 to 16, and loses at 32.
+
+Caveats: cloud GPU and disk, not a phone; compute bounds are measured, and 5 to 7% of layer jobs exceeded them; simple
+round-to-nearest drafts; few prompts. See the paper's limitations section.
 
 ## Reproduce
 

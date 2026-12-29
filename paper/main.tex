@@ -52,7 +52,7 @@ If it differs and $d_i<x$, the reader has already seen it. It is recorded as a \
 A certified token is therefore exactly what the full model would write after the text the reader saw. Fig.~\ref{fig:timeline} shows an example.
 
 \begin{figure}[t]\centering\includegraphics[width=\columnwidth]{figs/timeline.pdf}
-\caption{One run on a recorded trace. The drafter stays ahead of the reader. Sweeps (bars) verify the drafts behind it; at a rejection, drafting restarts from the repaired token. The reader's line is never crossed.}\label{fig:timeline}\end{figure}
+\caption{One run on a recorded trace. The drafter stays ahead of the reader. Sweeps (bars) verify the drafts behind it; at a rejection, drafting restarts from the repaired token. The drafted line never falls below the reader's.}\label{fig:timeline}\end{figure}
 
 \section{Never Late: The Gate}\label{sec:gate}
 Let $n$ be the next token without a finished draft, and $m'\le m$ the compute its draft still needs. A sweep job of length at most $q$ may start at time $x$ only if

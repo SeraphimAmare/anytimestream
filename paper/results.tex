@@ -2,7 +2,7 @@
 We ask four questions. How often do practical drafts err, and does the schedule matter? Is the test correct, and how tight is it? What happens when flash is too slow? Does it work with real reads in real time?
 
 \subsection{Setup}
-\textbf{Models.} We use the instruction-tuned Qwen2.5 models with MODELSX billion parameters~\cite{qwen} in half precision, with greedy decoding unless noted. The draft copies the FFN weights with plain round-to-nearest quantisation in groups of 32 weights, at 2, 3 or 4 bits. This is a simple baseline; better quantisers would only help.
+\textbf{Models.} We use the instruction-tuned Qwen2.5 models with 0.5 and 1.5 billion parameters~\cite{qwen} in half precision, with greedy decoding unless noted. The draft copies the FFN weights with plain round-to-nearest quantisation in groups of 32 weights, at 2, 3 or 4 bits. This is a simple baseline; better quantisers would only help.
 \textbf{Prompts.} We use GSM8K math problems~\cite{gsm8k} and first turns from MT-Bench~\cite{mtbench}, with up to 256 new tokens.
 \textbf{Simulations} use the scheduler with times in reading periods: $P=1$, $m=v_0=0.12$, $v_1=0.01$. These ratios are close to what we measured on our GPU at 5 tokens per second ($m=\rtm$~ms and $v_0=\rtV$~ms; $v_1$ was below 1~ms).
 \textbf{Prototype.} It runs on a cloud machine with an NVIDIA T4 GPU. The full FFN weights exist only in a file, which is read with \texttt{O\_DIRECT} to bypass the page cache, and only two layers of them are in memory at a time.

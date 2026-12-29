@@ -23,15 +23,15 @@ def timeline():
         if r["temp"] is None and r["n"] >= 120 and 5 <= r["3"][:60].count("1") <= 7:
             best = r; break
     bad = np.array([c == "1" for c in best["3"]])[:60]; bad[0] = False
-    tm = Timing(.13, .13, .01, 28); F, S, N = 4.0, 6.0, 60
+    tm = Timing(.13, .13, .01, 28); F, S, N = 4.0, 9.0, 60
     f, a = fig(h=2.1)
     xs, ys, vx, vy, bars, rej = probe(bad, F, S, N, tm)
-    a.step(xs, ys, where="post", color=OR, label="drafted (RAM model)")
-    a.step(vx, vy, where="post", color=BL, label="verified (flash model)")
+    a.step(xs, ys, where="post", color=OR, label="drafted")
+    a.step(vx, vy, where="post", color=BL, label="verified")
     t = np.arange(0, N + S); a.step(t, np.clip(np.floor(t - S) + 1, 0, N), where="post", color=GR, ls="--", label="read")
     a.plot([x for x, _ in rej], [y for _, y in rej], "x", color=RD, ms=4, label="repair")
     for i, (s, e) in enumerate(bars): a.plot([s, e], [-3 - 2 * (i % 2)] * 2, color=BL, lw=2.2, alpha=.6, solid_capstyle="butt")
-    a.set_xlabel("time (reading periods)"); a.set_ylabel("token"); a.set_xlim(0, 45); a.set_ylim(-7, 62); a.legend(loc="upper left")
+    a.set_xlabel("time (reading periods)"); a.set_ylabel("token"); a.set_xlim(0, 45); a.set_ylim(-7, 62); a.legend(loc="lower center", bbox_to_anchor=(.5, 1.0), ncol=4, columnspacing=1.0, handlelength=1.5)
     f.tight_layout(pad=.3); f.savefig(O + "/timeline.pdf")
 
 
@@ -63,14 +63,14 @@ def overload():
     for pi, F, fl, pn, c, l, dv, late, pause, longest, *_ in d["rows"] + json.load(open(R + "hold_1.5b.json"))["rows"]: A.setdefault((pn, fl, F), []).append((c / N, l / N, dv / N, late, pause, longest))
     Fs = [2, 4, 8, 16, 32]; g = lambda pn, fl, k: [100 * np.mean([r[k] for r in A[(pn, fl, F)]]) for F in Fs]
     f, a = fig(7.1, 1.95, 3)
-    a[0].plot(Fs, g("hold", "steady", 3), "s-", color=GR, ms=3, label="hold, steady"); a[0].plot(Fs, g("hold", "bursty", 3), "s--", color=GR, ms=3, mfc="w", label="hold, bursty")
-    a[0].plot(Fs, g("repair", "steady", 3), "o-", color=BL, ms=3, label="AnytimeStream, steady"); a[0].plot(Fs, g("repair", "bursty", 3), "o--", color=BL, ms=3, mfc="w", label="AnytimeStream, bursty")
-    a[0].set_ylabel("late tokens (%)"); a[0].legend(loc="lower right", bbox_to_anchor=(1.02, .08), handlelength=1.8)
+    a[0].plot(Fs, g("hold", "steady", 3), "s-", color=GR, ms=3, label="hold"); a[0].plot(Fs, g("hold", "bursty", 3), "s--", color=GR, ms=3, mfc="w", label="hold, bursty")
+    a[0].plot(Fs, g("repair", "steady", 3), "o-", color=BL, ms=3, label="ours"); a[0].plot(Fs, g("repair", "bursty", 3), "o--", color=BL, ms=3, mfc="w", label="ours, bursty")
+    a[0].set_ylabel("late tokens (%)"); a[0].legend(loc="lower right", bbox_to_anchor=(1.02, .1), handlelength=1.8)
     a[1].plot(Fs, g("repair", "steady", 0), "o-", color=BL, ms=3, label="steady flash"); a[1].plot(Fs, g("repair", "bursty", 0), "o--", color=BL, ms=3, mfc="w", label="bursty flash")
     a[1].set_ylabel("certified before read (%)"); a[1].legend(); a[1].set_ylim(0, 103)
     dr = 100 * np.mean([r[2] for r in A[("draft", "refine", 0)]])
     a[2].axhline(dr, color=GR, ls=":", lw=1); a[2].text(2, dr + .25, "draft only", color=GR, fontsize=7)
-    a[2].plot(Fs, g("refine", "refine", 2), "^-", color=OR, ms=3.5, label="refine before release"); a[2].plot(Fs, g("repair", "steady", 2), "o-", color=BL, ms=3, label="AnytimeStream (repair)")
+    a[2].plot(Fs, g("refine", "refine", 2), "^-", color=OR, ms=3.5, label="refine"); a[2].plot(Fs, g("repair", "steady", 2), "o-", color=BL, ms=3, label="repair (ours)")
     a[2].set_ylabel("deviating tokens (%)"); a[2].legend(loc="lower right"); a[2].set_ylim(0, dr * 1.25)
     for i, x in enumerate(a):
         x.set_xscale("log", base=2); x.set_xticks(Fs); x.set_xticklabels(Fs); x.minorticks_off(); x.set_xlabel(f"flash sweep time $F$ (periods)\n({'abc'[i]})")
