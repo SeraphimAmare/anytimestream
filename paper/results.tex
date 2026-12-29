@@ -1,0 +1,53 @@
+\section{Evaluation}\label{sec:eval}
+We ask four questions. How often do practical drafts err, and does the schedule matter? Is the test correct, and how tight is it? What happens when flash is too slow? Does it work with real reads in real time?
+
+\subsection{Setup}
+\textbf{Models.} We use the instruction-tuned Qwen2.5 models with 0.5, 1.5 and 3 billion parameters~\cite{qwen} in half precision, with greedy decoding unless noted. The draft copies the FFN weights with plain round-to-nearest quantisation in groups of 32 weights, at 2, 3 or 4 bits. This is a simple baseline; better quantisers would only help.
+\textbf{Prompts.} We use GSM8K math problems~\cite{gsm8k} and first turns from MT-Bench~\cite{mtbench}, with up to 256 new tokens.
+\textbf{Simulations} use the scheduler with times in reading periods: $P=1$, $m=v_0=0.12$, $v_1=0.01$. These ratios are close to what we measured on our GPU at 5 tokens per second ($m=\rtm$~ms and $v_0=\rtV$~ms; $v_1$ was below 1~ms).
+\textbf{Prototype.} It runs on a cloud machine with an NVIDIA T4 GPU. The full FFN weights exist only in a file, which is read with \texttt{O\_DIRECT} to bypass the page cache, and only two layers of them are in memory at a time.
+
+\subsection{Draft errors}
+\begin{table}[t]\centering\caption{Draft error rate $\rho$ on the full model's own text, and the slowest flash the test can admit for that rate (\eqref{eq:test}, best integer window, $S\to\infty$).}\label{tab:rho}
+\setlength{\tabcolsep}{4.2pt}\begin{tabular}{@{}lccrrrc@{}}\toprule
+ & FFN on & draft FFN in & \multicolumn{3}{c}{error rate (\%)} & max.\ $F/P$\\\cmidrule(lr){4-6}
+Model & flash (GB) & RAM (GB), 3/4 bit & 2 bit & 3 bit & 4 bit & 3/4 bit\\\midrule
+\tabinput{tab_rho}\bottomrule\end{tabular}\end{table}
+Table~\ref{tab:rho} shows how often the draft disagrees with the full model. Two bits are not usable with this simple quantiser. For the 1.5B model, three bits err on \rhoOFBH\% of the tokens and four bits on \rhoOFBF\%, while the draft FFNs take less than a third of the space. The prompt matters as well: at three bits, the rate is \rhoMath\% on math and \rhoChat\% on chat. Sampling at temperature 0.7 with shared Gumbel noise gives nearly the same rates (\sampH\% and \sampF\%), so the approach is not tied to greedy decoding. Finally, a window pass of the full model disagrees with its own token-by-token output on \selfmis\% of the tokens, because half-precision arithmetic rounds differently. ``Exact'' in this section is subject to this effect.
+
+\subsection{Is the test correct and tight?}
+\begin{table}[t]\centering\caption{Slowest flash $F$ (in periods) for the 1.5B model at which every test response is exact: certified by the test, and found by simulation.}\label{tab:exact}
+\begin{tabular}{@{}rcccccc@{}}\toprule
+ & \multicolumn{3}{c}{3-bit draft} & \multicolumn{3}{c}{4-bit draft}\\\cmidrule(lr){2-4}\cmidrule(l){5-7}
+$S$ & test & simulation & $W$ & test & simulation & $W$\\\midrule
+\tabinput{tab_exact}\bottomrule\end{tabular}\end{table}
+We build the rejection curve from half of the responses, as the pointwise maximum over them, and apply the test to the other half. Table~\ref{tab:exact} compares the largest $F$ that the test certifies with the largest $F$ at which the simulator verifies every token of every held-out response in time, searching over windows.
+
+\emph{Correctness.} We ran the simulator at the certified limit in \nset{} settings (three draft precisions, greedy and sampled text, two coverage levels, four start-up delays). Every held-out response was exact, including those that exceed the curve. Between \conflo{} and \confhi\% of the held-out responses stay below the curve for three and four bits. An independent search over 41{,}000 random and adversarial configurations, with reads and rejections placed to do the most harm, also found no violation.
+
+\emph{Tightness.} The test admits \ratlo{} to \rathi\% of the slowdown that the simulator tolerates. With a 4-bit draft and a start-up delay of 20 periods (four seconds at 5 tokens per second), it certifies flash that needs 3.5 periods to stream the model once. Decoding each token with the streamed model would need less than one period.
+
+\subsection{When flash is too slow}
+\begin{figure*}[t]\centering\includegraphics[width=\textwidth]{figs/overload.pdf}
+\caption{Real 1.5B model in the loop with a 3-bit draft, $S=8$ periods. (a)~Late tokens. (b)~Tokens certified before they are read. (c)~Tokens that differ from the full model's choice, under steady flash. ``Bursty'' flash alternates between fast and 4$\times$ slower phases with the same mean.}\label{fig:overload}\end{figure*}
+We now run \nprompt{} chat prompts with 192 tokens each through the scheduler, with the models in the loop, and slow flash down beyond the limit. We compare three alternatives. \emph{Hold} is the same engine and window rule, but shows a token only once it is verified, as in throughput-oriented speculative decoding. \emph{Refine} is the classical imprecise-computation approach: before showing a token, it uses the slack of one period to replace the most important low-bit FFN neurons by full-precision ones from flash. We make it idealised. It knows each neuron's contribution under the draft, and its reads have no overhead. \emph{Draft only} never uses flash.
+
+Fig.~\ref{fig:overload}(a) shows that hold works only while flash keeps up. At $F=4$ periods, \hlateFour\% of its tokens are late. \sys{} has no late token in any run. It pays with quality instead: the certified share falls from \certTwo\% at $F=2$ to \certFour\% at $F=4$ and \certEight\% at $F=8$.
+
+Fig.~\ref{fig:overload}(c) shows where repair is the better use of slack and where it is not. At $F=2$ and $F=4$, \devTwo\% and \devFour\% of the tokens deviate, against \refTwo\% and \refFour\% for refinement. The difference at $F=4$ is \diffFour{} points (95\% bootstrap interval over prompts). At $F=8$ the two are equal, and beyond that, idealised refinement is better, by \diffThirtytwo{} points at $F=32$. The reason is simple. A sweep is all or nothing: if it ends after its tokens were read, it cannot help them. Refinement always gains a little. A runtime could use both, and repair should be chosen when the test says that verification is close to keeping up.
+
+The runtime drafts far more tokens than it shows, three to four times as many for $F\le8$, since long windows are lost at each rejection. That costs energy, which we do not measure.
+
+\subsection{Real reads in real time}
+\begin{table}[t]\centering\caption{Prototype with the 1.5B model at 5 tokens per second: \rtn{} chat prompts, 160 tokens each. ``Sweep'' is the median time to read the FFN weights once.}\label{tab:rt}
+\setlength{\tabcolsep}{3.4pt}\begin{tabular}{@{}cllccccc@{}}\toprule
+ & & & sweep & late & pauses & cert. & dev.\\
+bits & disk & policy & (s) & (\%) & (s/resp.) & (\%) & (\%)\\\midrule
+\tabinput{tab_rt}\bottomrule\end{tabular}\end{table}
+Table~\ref{tab:rt} reports wall-clock runs in which tokens fall due every 200~ms, after a start-up delay of three sweeps (about 3~s). A sweep takes about five periods, more than the test admits, so this is the overload case on real hardware. ``Interference'' adds a process that reads the same disk in bursts of 1 to 5~s, with the same random sequence for both policies.
+
+Hold leaves the reader waiting for \rtFQHpause{} to \rtTIHpause~s per response, on top of 32~s of reading time. \sys{} had \rtlate{} late tokens out of \rttok. With the 4-bit draft on a quiet disk, \rtFQRcert\% of its tokens were certified before they were read, and \rtFQRdev\% deviated.
+
+The bounds needed by Theorem~\ref{thm:nostall} were measured, not proven, and a small share of layer jobs (\overT{} to \overF\%) exceeded their individual bounds, by up to a factor of \overmaxT. The absence of late tokens is therefore an observation here, not a consequence of the theorem. The drafter's lead absorbed the overruns.
+
+\input{certified}

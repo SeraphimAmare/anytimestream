@@ -1,8 +1,10 @@
 \documentclass[conference]{IEEEtran}
 \usepackage{amsmath,amssymb,amsthm,booktabs,graphicx,xcolor,url,cite,microtype}
 \newtheorem{theorem}{Theorem}\newtheorem{lemma}{Lemma}\newtheorem{corollary}{Corollary}
+\makeatletter\newcommand{\tabinput}[1]{\@@input #1 }\makeatother
 \newcommand{\sys}{AnytimeStream}
 \newcommand{\draft}{\mathrm{draft}}
+\input{numbers}
 \begin{document}
 \title{Repair Before the Deadline: Stall-Free Decoding of\\Flash-Resident Language Models}
 \author{\IEEEauthorblockN{Seraphim Amare}\IEEEauthorblockA{Department of Computer Science\\George Mason University\\samare@gmu.edu}}

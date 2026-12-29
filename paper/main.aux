@@ -1,0 +1,99 @@
+\relax 
+\citation{flash,powerinfer2,leanstream}
+\citation{brysbaert}
+\citation{andes,tokenflow}
+\citation{imprecise,yao2020}
+\citation{leviathan,chenspec}
+\citation{llmcad,specexec,subspec,lever}
+\citation{flash}
+\citation{powerinfer2}
+\citation{leanstream}
+\citation{llmcad}
+\citation{specexec}
+\citation{subspec}
+\citation{lever}
+\citation{dsi}
+\citation{sled}
+\@writefile{toc}{\contentsline {section}{\numberline {I}Introduction}{1}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {II}Background and Related Work}{1}{}\protected@file@percent }
+\citation{andes}
+\citation{etalon}
+\citation{tokenflow}
+\citation{adaserve}
+\citation{wisp}
+\citation{imprecise}
+\citation{yao2020}
+\citation{chronos}
+\citation{dats}
+\@writefile{toc}{\contentsline {section}{\numberline {III}Model}{2}{}\protected@file@percent }
+\newlabel{sec:model}{{III}{2}{}{}{}}
+\@writefile{lof}{\contentsline {figure}{\numberline {1}{\ignorespaces One run on a recorded trace. The drafter stays ahead of the reader. Sweeps (bars) verify the drafts behind it; at a rejection, drafting restarts from the repaired token. The reader's line is never crossed.}}{2}{}\protected@file@percent }
+\newlabel{fig:timeline}{{1}{2}{}{}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {IV}Never Late: The Gate}{2}{}\protected@file@percent }
+\newlabel{sec:gate}{{IV}{2}{}{}{}}
+\newlabel{eq:gate}{{1}{2}{}{}{}}
+\newlabel{thm:nostall}{{1}{2}{}{}{}}
+\citation{netcalc,rtc}
+\citation{sdsl}
+\@writefile{toc}{\contentsline {section}{\numberline {V}Exact When Schedulable: The Test}{3}{}\protected@file@percent }
+\newlabel{sec:test}{{V}{3}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-A}}Draft errors do not depend on the schedule}{3}{}\protected@file@percent }
+\newlabel{lem:sched}{{1}{3}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-B}}The test}{3}{}\protected@file@percent }
+\newlabel{thm:exact}{{2}{3}{}{}{}}
+\newlabel{eq:test}{{2}{3}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-C}}How slow may flash be?}{3}{}\protected@file@percent }
+\newlabel{cor:limit}{{1}{3}{}{}{}}
+\newlabel{eq:limit}{{3}{3}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {V-D}}When the test fails}{3}{}\protected@file@percent }
+\citation{qwen}
+\citation{gsm8k}
+\citation{mtbench}
+\@writefile{lot}{\contentsline {table}{\numberline {I}{\ignorespaces Draft error rate $\rho $ on the full model's own text, and the slowest flash the test can admit for that rate (\eqref  {eq:test}, best integer window, $S\to \infty $).}}{4}{}\protected@file@percent }
+\newlabel{tab:rho}{{I}{4}{}{}{}}
+\@writefile{toc}{\contentsline {section}{\numberline {VI}Evaluation}{4}{}\protected@file@percent }
+\newlabel{sec:eval}{{VI}{4}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-A}}Setup}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-B}}Draft errors}{4}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-C}}Is the test correct and tight?}{4}{}\protected@file@percent }
+\@writefile{lot}{\contentsline {table}{\numberline {II}{\ignorespaces Slowest flash $F$ (in periods) for the 1.5B model at which every test response is exact: certified by the test, and found by simulation.}}{4}{}\protected@file@percent }
+\newlabel{tab:exact}{{II}{4}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-D}}When flash is too slow}{4}{}\protected@file@percent }
+\bibstyle{IEEEtran}
+\bibdata{refs}
+\bibcite{flash}{1}
+\bibcite{powerinfer2}{2}
+\bibcite{leanstream}{3}
+\@writefile{lof}{\contentsline {figure}{\numberline {2}{\ignorespaces Real 1.5B model in the loop with a 3-bit draft, $S=8$ periods. (a)~Late tokens. (b)~Tokens certified before they are read. (c)~Tokens that differ from the full model's choice, under steady flash. ``Bursty'' flash alternates between fast and 4$\times $ slower phases with the same mean.}}{5}{}\protected@file@percent }
+\newlabel{fig:overload}{{2}{5}{}{}{}}
+\@writefile{lot}{\contentsline {table}{\numberline {III}{\ignorespaces Prototype with the 1.5B model at 5 tokens per second: 6{} chat prompts, 160 tokens each. ``Sweep'' is the median time to read the FFN weights once.}}{5}{}\protected@file@percent }
+\newlabel{tab:rt}{{III}{5}{}{}{}}
+\@writefile{toc}{\contentsline {subsection}{\numberline {\mbox  {VI-E}}Real reads in real time}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VII}Limitations}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{\numberline {VIII}Conclusion}{5}{}\protected@file@percent }
+\@writefile{toc}{\contentsline {section}{References}{5}{}\protected@file@percent }
+\bibcite{brysbaert}{4}
+\bibcite{andes}{5}
+\bibcite{tokenflow}{6}
+\bibcite{imprecise}{7}
+\bibcite{yao2020}{8}
+\bibcite{leviathan}{9}
+\bibcite{chenspec}{10}
+\bibcite{llmcad}{11}
+\bibcite{specexec}{12}
+\bibcite{subspec}{13}
+\bibcite{lever}{14}
+\bibcite{dsi}{15}
+\bibcite{sled}{16}
+\bibcite{etalon}{17}
+\bibcite{adaserve}{18}
+\bibcite{wisp}{19}
+\bibcite{chronos}{20}
+\bibcite{dats}{21}
+\bibcite{netcalc}{22}
+\bibcite{rtc}{23}
+\bibcite{sdsl}{24}
+\bibcite{qwen}{25}
+\bibcite{gsm8k}{26}
+\bibcite{mtbench}{27}
+\gdef \@abspage@last{6}

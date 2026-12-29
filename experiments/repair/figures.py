@@ -60,18 +60,18 @@ def probe(bad, F, S, N, tm):
 def overload():
     d = json.load(open(R + "overload_1.5b.json")); N = d["N"]
     A = {}
-    for pi, F, fl, pn, c, l, dv, late, pause, longest, *_ in d["rows"]: A.setdefault((pn, fl, F), []).append((c / N, l / N, dv / N, late, pause, longest))
+    for pi, F, fl, pn, c, l, dv, late, pause, longest, *_ in d["rows"] + json.load(open(R + "hold_1.5b.json"))["rows"]: A.setdefault((pn, fl, F), []).append((c / N, l / N, dv / N, late, pause, longest))
     Fs = [2, 4, 8, 16, 32]; g = lambda pn, fl, k: [100 * np.mean([r[k] for r in A[(pn, fl, F)]]) for F in Fs]
     f, a = fig(7.1, 1.95, 3)
-    a[0].plot(Fs, g("hold", "steady", 3), "s-", color=GR, ms=3, label="hold, steady flash"); a[0].plot(Fs, g("hold", "bursty", 3), "s--", color=GR, ms=3, mfc="w", label="hold, bursty flash")
+    a[0].plot(Fs, g("hold", "steady", 3), "s-", color=GR, ms=3, label="hold, steady"); a[0].plot(Fs, g("hold", "bursty", 3), "s--", color=GR, ms=3, mfc="w", label="hold, bursty")
     a[0].plot(Fs, g("repair", "steady", 3), "o-", color=BL, ms=3, label="AnytimeStream, steady"); a[0].plot(Fs, g("repair", "bursty", 3), "o--", color=BL, ms=3, mfc="w", label="AnytimeStream, bursty")
-    a[0].set_ylabel("late tokens (%)"); a[0].legend()
+    a[0].set_ylabel("late tokens (%)"); a[0].legend(loc="lower right", bbox_to_anchor=(1.02, .08), handlelength=1.8)
     a[1].plot(Fs, g("repair", "steady", 0), "o-", color=BL, ms=3, label="steady flash"); a[1].plot(Fs, g("repair", "bursty", 0), "o--", color=BL, ms=3, mfc="w", label="bursty flash")
     a[1].set_ylabel("certified before read (%)"); a[1].legend(); a[1].set_ylim(0, 103)
     dr = 100 * np.mean([r[2] for r in A[("draft", "refine", 0)]])
     a[2].axhline(dr, color=GR, ls=":", lw=1); a[2].text(2, dr + .25, "draft only", color=GR, fontsize=7)
     a[2].plot(Fs, g("refine", "refine", 2), "^-", color=OR, ms=3.5, label="refine before release"); a[2].plot(Fs, g("repair", "steady", 2), "o-", color=BL, ms=3, label="AnytimeStream (repair)")
-    a[2].set_ylabel("deviating tokens (%)"); a[2].legend(); a[2].set_ylim(0, dr * 1.25)
+    a[2].set_ylabel("deviating tokens (%)"); a[2].legend(loc="lower right"); a[2].set_ylim(0, dr * 1.25)
     for i, x in enumerate(a):
         x.set_xscale("log", base=2); x.set_xticks(Fs); x.set_xticklabels(Fs); x.minorticks_off(); x.set_xlabel(f"flash sweep time $F$ (periods)\n({'abc'[i]})")
     f.tight_layout(pad=.4, w_pad=1.2); f.savefig(O + "/overload.pdf")
