@@ -2,7 +2,7 @@
 import json, os, sys
 import numpy as np
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-from anytimestream.analysis import max_flash_time
+from anytimestream.analysis import conformal_startup, max_flash_time, trace_startup
 R = "results/repair/"; load = lambda f: json.load(open(R + f)) if os.path.exists(R + f) else None
 mac, W = {}, lambda f, s: open("paper/" + f, "w").write(s)
 pc = lambda x, d=1: f"{100 * x:.{d}f}"
@@ -104,5 +104,23 @@ W("tab_conf.tex", "\n".join(rows) + "\n")
 for k, x in by.items():
     n = x["rows"][1]
     mac.update({"cfScurve" + k: f"{x['curve']:.1f}", "cfSnin" + k: f"{n['S']:.1f}", "cfN" + k: str(x["responses"]), "cfReplay" + k: f"{x['curve'] / x['replay_worst']:.1f}", "cfGain" + k: f"{x['curve'] / n['S']:.1f}", "cfSim" + k: pc(n["sim_exact"], 0)})
+rows = []
+for name, f in (("0.5B", "conformal_run_0.5b.json"), ("1.5B", "conformal_run_1.5b.json")):
+    d = load(f); c, P, L = d["certify"], d["P"], {"0.5B": 24, "1.5B": 28}[name]
+    q = [r for r in d["rows"] if "cert" in r]; s = [x for r in d["rows"] if "sweep_read" in r for x in r["sweep_read"]]
+    live = [[i in set(r["rej_at"]) for i in range(r["n"])] for r in q]
+    cover = sum(trace_startup(t, c["W"], c["F"], c["J"], P, c["m"], c["V"], 0.0) <= c["S"] for t in live)
+    mx = dict(F=max(s), m=max(r["m_max"] for r in q), V=max(r["V_max"] for r in q))
+    bad = lambda role: [[x == "1" for x in y["bad"]] for y in c["pool"] if y["role"] == role]
+    need = lambda T, w: [trace_startup(t, w, mx["F"], mx["F"], P, mx["m"], mx["V"], 0.0) for t in T]
+    w = min((w for w in range(1, 31) if mx["V"] / L + mx["m"] <= w * P), key=lambda w: np.quantile(need(bad("tune"), w), 1 - c["miss"]))
+    wide = conformal_startup(need(bad("cal"), w), c["miss"])
+    ex = sum(r["cert"] == r["n"] for r in q); over = sum(x > c["F"] for x in s)
+    rows.append(f"{name} & {P:.1f} & {c['W']} & {c['S_curve']:.1f} & {c['S']:.1f} & {ex} / {len(q)} & {cover} / {len(q)} & {pc(over / len(s), 0)}\\% \\\\")
+    k = {"0.5B": "S", "1.5B": "M"}[name]
+    mac.update({"lvS" + k: f"{c['S']:.1f}", "lvCurve" + k: f"{c['S_curve']:.1f}", "lvGain" + k: f"{c['S_curve'] / c['S']:.1f}", "lvExact" + k: str(ex), "lvN" + k: str(len(q)), "lvTok" + k: f"{sum(r['n'] for r in q):,}".replace(",", "{,}"),
+                "lvMiss" + k: str(len(q) - cover), "lvOver" + k: pc(over / len(s), 0), "lvF" + k: f"{c['F']:.2f}", "lvR" + k: f"{max(s):.2f}", "lvm" + k: f"{1e3 * c['m']:.0f}", "lvmx" + k: f"{1e3 * mx['m']:.0f}", "lvWide" + k: f"{wide:.1f}",
+                "lvLate" + k: str(sum(r["late"] > 0 for r in q)), "lvLow" + k: str(int(100 * .05 ** (1 / len(q)))) if ex == len(q) else "??"})
+W("tab_live.tex", "\n".join(rows) + "\n")
 W("numbers.tex", "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in sorted(mac.items())))
-print(open("paper/numbers.tex").read()); [print(f, "\n" + open("paper/" + f).read()) for f in ("tab_rho.tex", "tab_exact.tex", "tab_rt.tex", "tab_cert.tex", "tab_conf.tex")]
+print(open("paper/numbers.tex").read()); [print(f, "\n" + open("paper/" + f).read()) for f in ("tab_rho.tex", "tab_exact.tex", "tab_rt.tex", "tab_cert.tex", "tab_conf.tex", "tab_live.tex")]

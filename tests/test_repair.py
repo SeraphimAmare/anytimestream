@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 
@@ -133,3 +135,15 @@ def test_conformal_coverage():
         hit = [rng.exponential(size=1)[0] <= conformal_startup(rng.exponential(size=30), miss) for _ in range(20000)]
         assert 1 - miss - .01 <= np.mean(hit) <= 1 - miss + 1 / 31 + .01
     assert conformal_startup([1.0, 2.0], .1) == float("inf")
+
+
+@pytest.mark.parametrize("model", ["0.5b", "1.5b"])
+def test_conformal_prototype_run(model):
+    d = json.load(open(f"results/repair/conformal_run_{model}.json"))
+    c, rows = d["certify"], [r for r in d["rows"] if "cert" in r]
+    role = lambda k: [x for x in c["pool"] if x["role"] == k]
+    need = [trace_startup([b == "1" for b in x["bad"]], c["W"], c["F"], c["J"], d["P"], c["m"], c["V"], 0.0) for x in role("cal")]
+    assert [len(role(k)) for k in ("tune", "cal", "test")] == [24, 96, 40] and len(rows) == 40
+    assert len({(x["set"], x["i"]) for x in c["pool"]}) == 160
+    assert abs(conformal_startup(need, c["miss"]) - c["S"]) < 1e-9
+    assert all(r["status"] == "c" * r["n"] and r["late"] == 0 for r in rows)

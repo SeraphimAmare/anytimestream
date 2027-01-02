@@ -52,7 +52,16 @@ before their due times. The price is a start-up delay of 6.8 s (0.5B) and 30.2 s
 | Replay, worst known response | 2.3 s | 25.2 s |
 | Conformal, 90% target | 1.6 s (covers 92.1%) | 12.5 s (covers 90.2%) |
 
-These delays have not been rerun on the GPU prototype yet.
+**Shorter start-up delay, on the GPU prototype** (40 new prompts per model, 90% target, calibrated in the same run):
+
+| Model | Worst-case curve | Delay used | Exact responses | Stalls |
+|---|---|---|---|---|
+| 0.5B | 3.1 s | 1.0 s | 40 / 40 | 0 |
+| 1.5B | 30.4 s | 7.1 s | 40 / 40 | 0 |
+
+The timing bounds were measured before serving and were exceeded under load (19% and 16% of sweep reads, and the slowest
+draft step of every response), so this shows that the method has slack, not that the guarantee was met. With bounds
+set to the slowest times seen while serving, the same procedure would ask for 4.1 s and 20.0 s.
 
 **Test vs simulation:** never wrong on held-out responses, and it admits 47 to 79% of the flash slowdown that works in
 simulation. **Overload:** repairing beats refining each token before release up to about 4 periods per sweep, is on par
@@ -72,6 +81,7 @@ python -m pytest -q tests                      # guarantee and exactness, random
 sh experiments/repair/run_all.sh               # all GPU experiments (a free Colab T4 is enough)
 python experiments/repair/exact.py results/repair/calib_1.5b.json results/repair/exact_1.5b.json
 python experiments/repair/conformal.py results/repair/conformal.json
+sh experiments/repair/run_conformal.sh                        # needs a GPU; about 70 minutes on a T4
 python experiments/repair/paper_numbers.py
 python experiments/repair/figures.py paper/figs
 ```

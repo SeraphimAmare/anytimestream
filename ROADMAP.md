@@ -7,7 +7,7 @@ Possible targets, to agree with Prof. Yao: the **RTAS 2027 Brief Presentation (d
 |---|---|---|
 | January | Show Prof. Yao the draft; agree on authorship, scope and venue | |
 | January | Port the gate and the verifier to LeanStream on a Jetson Orin, with Renyuan | Cloud GPU and disk, not a phone |
-| January | Rerun the certified prototype with the conformal delays (RTX 5070 or Jetson) | Shorter delays are trace-driven so far |
+| January | Measure the bounds while drafting and reading compete, then rerun the conformal prototype (RTX 5070 or Jetson) | 80 of 80 responses exact on a T4, but bounds were exceeded under load |
 | January | Record flash read traces with camera and app updates running | Synthetic interference |
 | By Feb 5 | Bounds for m and q on the device; rerun with zero overruns | Measured, not proven, bounds |
 | Feb 11 | RTAS brief due | |
