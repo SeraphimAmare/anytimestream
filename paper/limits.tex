@@ -1,6 +1,11 @@
 \textbf{Platform.} The prototype runs on a cloud GPU and disk, not on a phone. Its sweep time relative to the reading period is plausible for a phone, but mobile GPUs, thermal limits and flash controllers behave differently. Porting the scheduler to LeanStream's reader on an embedded board is the next step.
+
 \textbf{Bounds.} Compute bounds are measured maxima with a margin. A hard guarantee needs worst-case execution times or isolation.
-\textbf{Curves.} The rejection curve comes from sample responses. A new prompt can exceed it, and then text can deviate, although timing is unaffected.
+
+\textbf{Curves.} Rejection curves and conformal delays come from sample responses. A new prompt can exceed them, and then text can deviate, although timing is unaffected. The conformal guarantee also assumes that new prompts resemble the calibration prompts. A device whose use changes has to recalibrate.
+
 \textbf{Dense sweeps.} A sweep reads all FFN weights. Skipping neurons that a window does not use, as LeanStream does, would shorten sweeps, but makes the verifier approximate.
+
 \textbf{Quality.} We count deviations from the full model. We did not measure how much they matter to a reader, nor how often a visible draft error misleads.
+
 \textbf{Scale.} The in-the-loop and real-time experiments use one model size and few prompts. Baselines are our own implementations inside one engine, not the published systems.

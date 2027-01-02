@@ -77,6 +77,17 @@ def overload():
     f.tight_layout(pad=.4, w_pad=1.2); f.savefig(O + "/overload.pdf")
 
 
+def startup():
+    d = json.load(open(R + "conformal.json"))["limits"]["4"]
+    F = [r["F"] for r in d]
+    f, a = fig(h=1.9)
+    a.plot(F, [r["curve"] for r in d], "-", color=GR, label="curve (Thm. 2)")
+    a.plot(F, [r["replay"] for r in d], "-", color=BL, label="replay, all known (Thm. 3)")
+    a.plot(F, [r["conf"] for r in d], "-", color=OR, label="conformal, 90% (Cor. 1)")
+    a.set_xlabel("flash sweep time $F$ (periods)"); a.set_ylabel("start-up delay $S$ (periods)"); a.set_ylim(0, 60); a.set_xlim(.5, 5); a.legend(loc="upper left")
+    f.tight_layout(pad=.3); f.savefig(O + "/startup.pdf")
+
+
 if __name__ == "__main__":
     os.makedirs(O, exist_ok=True)
-    for fn in (sys.argv[2:] or ["timeline", "overload"]): globals()[fn]()
+    for fn in (sys.argv[2:] or ["timeline", "overload", "startup"]): globals()[fn]()

@@ -77,3 +77,30 @@ def rejection_curve(traces, n, cover=1.0):
 def conforms(bad, alpha):
     c = np.cumsum(np.asarray(bad, int)[1:])
     return bool((c <= alpha[:len(c)]).all())
+
+
+def trace_startup(bad, W, F, J, P, m, v0, v1):
+    """Theorem 3: start-up delay after which one known response is exact.
+
+    Replays the windows that the analysed policy uses on this response, and bounds every sweep start
+    by the cycle times of Theorem 2. bad[i]: draft disagrees at position i; position 0 is prefill.
+    """
+    ok, rej = cycles(W, F, m, v0, v1)
+    end = v0 + v1 * (W + 1) + F + m + J
+    wrong = np.flatnonzero(np.asarray(bad, bool)[1:]) + 1
+    N, v, start, need, k = len(bad), 1, W * m, 0.0, 0
+    while v < N:
+        need = max(need, start + end - v * P)
+        while k < len(wrong) and wrong[k] < v:
+            k += 1
+        if k < len(wrong) and wrong[k] < v + W:
+            v, start = int(wrong[k]) + 1, start + rej
+        else:
+            v, start = v + W + 1, start + ok
+    return float(need)
+
+
+def conformal_startup(scores, miss):
+    """Start-up delay that a new exchangeable response needs with probability at least 1 - miss."""
+    k = int(np.ceil((len(scores) + 1) * (1 - miss) - 1e-9))
+    return float(np.sort(scores)[k - 1]) if k <= len(scores) else float("inf")

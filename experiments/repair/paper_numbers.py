@@ -94,5 +94,15 @@ for name, f in (("0.5B", "certified_0.5b.json"), ("1.5B", "certified_1.5b.json")
     mac.update({"cS" + k: f"{c['S']:.1f}", "cN" + k: str(len(q)), "cAll" + k: str(sum(r["cert"] == d["N"] for r in q)), "cCert" + k: pc(sum(r["cert"] for r in q) / (len(q) * d["N"])),
                 "cV" + k: f"{1e3 * max(r['V_max'] for r in q):.0f}", "cVb" + k: f"{1e3 * c['V']:.0f}", "cm" + k: f"{1e3 * max(r['m_max'] for r in q):.0f}", "cmb" + k: f"{1e3 * c['m']:.0f}", "cR" + k: f"{max(s):.2f}", "cF" + k: f"{c['F']:.2f}"})
 W("tab_cert.tex", "\n".join(rows) + "\n")
+cf = load("conformal.json"); by = {"S": cf["settings"][0], "M": cf["settings"][1]}; rows = []
+rows.append("Curve (Thm.~\\ref{thm:exact}) & all known & " + " & ".join(f"{by[k]['curve']:.1f} & --" for k in "SM") + " \\\\")
+rows.append("Replay (Thm.~\\ref{thm:replay}) & all known & " + " & ".join(f"{by[k]['replay_worst']:.1f} & --" for k in "SM") + " \\\\")
+for j, miss in enumerate((.05, .1, .2)):
+    r = [by[k]["rows"][j] for k in "SM"]
+    rows.append(f"Conformal (Cor.~\\ref{{cor:conf}}) & {100 * (1 - miss):.0f}\\% & " + " & ".join(f"{x['S']:.1f} & {pc(x['cover'])}\\%" for x in r) + " \\\\")
+W("tab_conf.tex", "\n".join(rows) + "\n")
+for k, x in by.items():
+    n = x["rows"][1]
+    mac.update({"cfScurve" + k: f"{x['curve']:.1f}", "cfSnin" + k: f"{n['S']:.1f}", "cfN" + k: str(x["responses"]), "cfReplay" + k: f"{x['curve'] / x['replay_worst']:.1f}", "cfGain" + k: f"{x['curve'] / n['S']:.1f}", "cfSim" + k: pc(n["sim_exact"], 0)})
 W("numbers.tex", "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in sorted(mac.items())))
-print(open("paper/numbers.tex").read()); [print(f, "\n" + open("paper/" + f).read()) for f in ("tab_rho.tex", "tab_exact.tex", "tab_rt.tex", "tab_cert.tex")]
+print(open("paper/numbers.tex").read()); [print(f, "\n" + open("paper/" + f).read()) for f in ("tab_rho.tex", "tab_exact.tex", "tab_rt.tex", "tab_cert.tex", "tab_conf.tex")]

@@ -20,7 +20,10 @@ The paper is in [`paper/main.pdf`](paper/main.pdf); model and proofs are in [`do
 1. **A schedulability test for exact text** (`anytimestream/analysis.py`). Where the draft errs does not depend
    on timing, so errors can be measured offline as a *rejection curve*. With a bound on flash reads, the test
    certifies that every token is verified before it is read, and gives the start-up delay and window.
-2. **A gate that rules out stalls** (`anytimestream/repair.py`), for any flash behaviour, while still allowing
+2. **A short start-up delay with a statistical guarantee** (`trace_startup`, `conformal_startup`). Replaying the sweeps
+   of recorded responses gives a sharper test, and conformal calibration turns it into a delay with which a new response
+   is exact with a chosen probability, for example 90%.
+3. **A gate that rules out stalls** (`anytimestream/repair.py`), for any flash behaviour, while still allowing
    repairs of unread tokens.
 
 Not new: drafting in RAM and verifying a flash- or disk-resident model (LLMCad, SubSpec, Lever), reading speed
@@ -41,6 +44,16 @@ as a deadline (Andes, Etalon, TokenFlow), releasing unverified drafts as a fallb
 **Settings chosen by the schedulability test:** all 16 responses (0.5B and 1.5B models) were verified token by token
 before their due times. The price is a start-up delay of 6.8 s (0.5B) and 30.2 s (1.5B).
 
+**Shorter start-up delay, trace-driven** (responses of up to 256 tokens, same settings as above, 1,000 random splits):
+
+| Method | 0.5B | 1.5B |
+|---|---|---|
+| Worst-case curve | 8.2 s | 51.4 s |
+| Replay, worst known response | 2.3 s | 25.2 s |
+| Conformal, 90% target | 1.6 s (covers 92.1%) | 12.5 s (covers 90.2%) |
+
+These delays have not been rerun on the GPU prototype yet.
+
 **Test vs simulation:** never wrong on held-out responses, and it admits 47 to 79% of the flash slowdown that works in
 simulation. **Overload:** repairing beats refining each token before release up to about 4 periods per sweep, is on par
 at 8 to 16, and loses at 32.
@@ -58,6 +71,8 @@ python -m pip install torch transformers datasets numpy scipy matplotlib pytest
 python -m pytest -q tests                      # guarantee and exactness, random and adversarial timings
 sh experiments/repair/run_all.sh               # all GPU experiments (a free Colab T4 is enough)
 python experiments/repair/exact.py results/repair/calib_1.5b.json results/repair/exact_1.5b.json
+python experiments/repair/conformal.py results/repair/conformal.json
+python experiments/repair/paper_numbers.py
 python experiments/repair/figures.py paper/figs
 ```
 
@@ -65,7 +80,7 @@ python experiments/repair/figures.py paper/figs
 |---|---|
 | `anytimestream/repair.py`, `analysis.py` | Scheduler simulator and schedulability test |
 | `experiments/repair/runtime.py` | Wall-clock runtime with real O_DIRECT disk reads |
-| `experiments/repair/calibrate.py`, `overload.py`, `gsm8k.py`, `exact.py` | Experiments in the paper |
+| `experiments/repair/calibrate.py`, `overload.py`, `conformal.py`, `exact.py` | Experiments in the paper |
 | `results/repair/` | Every number in the paper |
 | `paper/` | LaTeX source and PDF |
 
@@ -74,4 +89,4 @@ python experiments/repair/figures.py paper/figs
 The first design refined each token before release (`stream.py`, `scheduler.py`, `docs/GUARANTEE.md`,
 `experiments/scripts/`, `results/` outside `repair/`). Its guaranteed floor was too weak on a real model
 (KL 5 to 8.5 on Qwen2.5-0.5B with only RAM-resident neurons), which is what led to the current design.
-The old README is in the git history (commit `0befecd`).
+The old README is in the git history (commit `9d00ea9`).

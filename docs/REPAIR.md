@@ -88,6 +88,25 @@ d_n, a contradiction. □
 
 At the end of the text, windows are cut to the tokens that remain, which only shortens a cycle.
 
+**Theorem 3 (replay test).** Take one response with rejection set R and a window W with m <= P and q + m <= WP.
+Let v_1 = 1 and T_1 = Wm. If R has an element in {v_k .. v_k + W - 1}, let i be the smallest and set
+v_{k+1} = i + 1, T_{k+1} = T_k + B. Otherwise v_{k+1} = v_k + W + 1 and T_{k+1} = T_k + A. If
+
+    S >= max_k (T_k + V + F + m + J - v_k P)
+
+then every token of this response is certified before it is consumed.
+
+*Proof.* Let n be the first token not certified by d_n. Until d_n Lemma 1 applies, so sweep k checks the window that
+starts at v_k. By the cycle bounds above it starts by T_k plus the excess of earlier sweeps, and ends at most F + V + m
+plus its own excess later. All excesses add up to at most J. The sweep that covers n ends by
+T_k + V + F + m + J <= S + v_k P <= d_n and certifies n, a contradiction. □
+
+**Corollary (conformal start-up delay).** Fix W independently of N calibration responses and let S be the
+ceil((N + 1)(1 - delta))-th smallest of their Theorem 3 delays. If a new response is exchangeable with them and the
+bounds on compute and flash hold, all its tokens are certified in time with probability at least 1 - delta. The
+probability is over calibration and new responses together, not for one given prompt. When it fails, Theorem 1 still
+rules out stalls.
+
 **Corollary (how slow can flash be?).** Let α(n) = b + ρn, treat W as continuous, and let drafting hide behind reading,
 F >= Wm. With x = F + v0 + m and c = m + v1, the window that minimises the time per token is
 W* = sqrt(x/(ρc)) - 1, and with it the condition of Theorem 2 can be met by a finite S iff

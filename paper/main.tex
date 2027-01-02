@@ -23,6 +23,7 @@ The question is what to do with the waiting time. The classical answer from impr
 Drafting with a small model and checking with a large one is speculative decoding~\cite{leviathan,chenspec}, and it has been combined with offloaded and flash-resident weights before~\cite{llmcad,specexec,subspec,lever}. Those systems aim for throughput. We ask a real-time question instead: \emph{given a reading speed and a flash device, can every token be verified before it is read, and what happens if not?} Our contributions are:
 \begin{itemize}
 \item \textbf{A schedulability test for exact text} (Section~\ref{sec:test}). Draft errors turn out not to depend on the schedule, so they can be measured offline and bounded by a curve. Given this curve and a bound on flash reads, the test certifies that every token will be verified or repaired before it is read. It returns the start-up delay and the window to use, and a closed form gives the slowest flash it admits.
+\item \textbf{A short start-up delay with a statistical guarantee} (Section~\ref{sec:conf}). A sharper test replays the sweeps of one recorded response. Conformal calibration over recorded responses then gives a delay with which a new response is exact with a chosen probability, such as 90\%. On our traces this delay is about a quarter of what the worst-case curve asks for.
 \item \textbf{A runtime rule that rules out stalls} (Section~\ref{sec:gate}). Verification work runs only if it leaves time to draft the next token. Given true bounds on compute times, no token is ever late, whatever flash does and however often the draft is wrong. When the test fails, text quality drops gradually instead of the stream stopping.
 \item \textbf{An evaluation on real models} (Section~\ref{sec:eval}), with Qwen2.5 models in the loop, and with a runtime that reads weights from a real disk while tokens fall due in real time.
 \end{itemize}
@@ -35,6 +36,8 @@ Drafting with a small model and checking with a large one is speculative decodin
 \textbf{Reading speed as a scheduling signal.} Andes~\cite{andes}, Etalon~\cite{etalon} and TokenFlow~\cite{tokenflow} define token deadlines by consumption speed and use them to measure or schedule cloud serving. AdaServe~\cite{adaserve} and WISP~\cite{wisp} go further and tune speculative decoding to latency targets of many requests on servers. All of these are best-effort schedulers for shared servers. None tests in advance whether one stream will be verified in time.
 
 \textbf{Real-time inference.} Imprecise computation splits a job into a mandatory part and an optional part that improves the result~\cite{imprecise}, and Yao et al.\ applied it to deep networks~\cite{yao2020}. Chronos~\cite{chronos} derives response-time bounds for GPU serving. DATS~\cite{dats} treats the first useful tokens of an agent's action as mandatory and longer output as optional. In \sys{} the mandatory part is a draft of each token, and the optional part checks tokens \emph{after} they exist. To our knowledge, no prior work gives a schedulability test for verifying speculative tokens before they are consumed.
+
+\textbf{Probabilistic guarantees.} Probabilistic schedulability analysis bounds the chance of a deadline miss from distributions of execution times~\cite{probsurvey}. Conformal prediction~\cite{vovk,angelopoulos} needs no distribution, only exchangeable samples, and MPORA~\cite{mpora} uses it to tighten deadline constraints around learned predictions. We use it differently: the calibrated quantity is the start-up delay that our test demands of a whole response.
 
 \section{Model}\label{sec:model}
 \textbf{Deadlines.} The clock starts when the prompt has been processed. The reader consumes token $t$ at its due time $d_t=S+tP$, where $P$ is the consumption period and $S\ge0$ a start-up delay. Token~0 comes from the full model's prompt pass. A \emph{stall} is a token with no value at its due time.
@@ -110,6 +113,30 @@ Suppose not, and let $n$ be the first token not certified by $d_n$. Until $d_n$,
 \end{proof}
 
 The test takes one pass over $n$ per window size. The smallest $S$ that satisfies \eqref{eq:test} is the start-up delay to use, much like the initial buffer of a video player.
+
+\subsection{A shorter start-up delay}\label{sec:conf}
+Theorem~\ref{thm:exact} is cautious in two ways. It charges a full cycle to every rejection, although a rejecting sweep also certifies the tokens before the rejection. And the curve~$\alpha$ combines the worst moments of different responses into one that never occurred. Both can be avoided when $R$ is known, by replaying the windows that the policy would use. Start with $v_1=1$ and $T_1=Wm$. If $R$ has an element in $\{v_k,\dots,v_k+W-1\}$, let $i$ be the smallest and set
+\[v_{k+1}=i+1,\quad T_{k+1}=T_k+B;\]
+otherwise set $v_{k+1}=v_k+W+1$ and $T_{k+1}=T_k+A$. Continue while $v_k$ is a token of the response, and let
+\begin{equation}S_R(W)=\max_k\,\bigl(T_k+V+F+m+J-v_kP\bigr)^+.\label{eq:replay}\end{equation}
+
+\begin{theorem}[Replay test]\label{thm:replay}
+Assume $m\le P$ and $q+m\le WP$. If $S\ge S_R(W)$, every token of the response with rejection set $R$ is certified before it is consumed.
+\end{theorem}
+\begin{proof}
+Suppose not, and let $n$ be the first token not certified by $d_n$. Until $d_n$, Lemma~\ref{lem:sched} applies, so the $k$-th sweep checks exactly the window that starts at $v_k$. By the cycle bounds in the proof of Theorem~\ref{thm:exact}, it starts by $T_k$ plus the reading excess of earlier sweeps, and it ends at most $F+V+m$ plus its own excess later. All excesses add up to at most $J$. The sweep that covers $n$ therefore ends by $T_k+V+F+m+J\le S+v_kP\le d_n$ and certifies $n$, a contradiction.
+\end{proof}
+
+$S_R$ is known only after the response has been generated. Its distribution, however, can be learned from recorded responses, without any assumption about its shape.
+
+\begin{corollary}[Conformal start-up delay]\label{cor:conf}
+Fix $W$ independently of $N$ calibration responses. Let $k=\lceil(N+1)(1-\delta)\rceil\le N$, and let $S$ be the $k$-th smallest of their values $S_R(W)$. If a new response is exchangeable with the calibration responses, and the bounds on compute and flash hold, then with probability at least $1-\delta$ every one of its tokens is certified before it is consumed.
+\end{corollary}
+\begin{proof}
+By exchangeability, the rank of the new response's $S_R(W)$ among all $N+1$ values is uniform, up to ties, which only help. So it is at most $S$ with probability at least $k/(N+1)\ge1-\delta$~\cite{vovk}. Theorem~\ref{thm:replay} does the rest.
+\end{proof}
+
+The probability covers the choice of calibration and new responses. It is not a statement about one given prompt, and it does not cover flash or compute beyond their bounds. We pick $W$ on a separate set of tuning responses. In the remaining cases, up to a share $\delta$, some tokens may be read unverified, but by Theorem~\ref{thm:nostall} the stream still does not stall.
 
 \subsection{How slow may flash be?}
 \begin{corollary}\label{cor:limit}

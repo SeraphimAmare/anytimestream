@@ -1,7 +1,7 @@
 import numpy as np
 import pytest
 
-from anytimestream.analysis import certify, max_flash_time, max_flash_time_closed, rate, rejection_curve, startup
+from anytimestream.analysis import certify, conformal_startup, max_flash_time, max_flash_time_closed, rate, rejection_curve, startup, trace_startup
 from anytimestream.repair import Timing, TraceOracle, playback, simulate
 
 
@@ -104,3 +104,32 @@ def test_certified_means_exact_with_bursts(seed):
     S = startup(rejection_curve([bad], N - 1), W, F, J, P, m, v0, v1)
     r = simulate(TraceOracle(bad), N, P, S, Timing(m=m, v0=v0, v1=v1, layers=L), read, W=W, F0=F)
     assert all(s == "cert" for s in r.status)
+
+
+@pytest.mark.parametrize("seed", range(400))
+def test_replay_delay_is_exact(seed):
+    rng = np.random.default_rng(20000 + seed)
+    N, L, P = int(rng.integers(20, 200)), int(rng.integers(1, 30)), 1.0
+    m, v0, v1, F, W = rng.uniform(.02, .6), rng.uniform(0, .5), rng.uniform(0, .05), rng.uniform(.1, 8), int(rng.integers(1, 20))
+    if (v0 + v1 * (W + 1)) / L + m > W * P:
+        W += 2
+    bad = rng.random(N) < rng.choice([.02, .1, .3, .7])
+    bad[0] = False
+    J = rng.uniform(0, 15) if seed % 2 else 0.0
+    extra = {int(k): x for k, x in zip(rng.integers(0, 60 * L, 5), rng.dirichlet(np.ones(5)) * J)}
+    jitter, calls = rng.random() < .5, [0]
+    def read(s):
+        calls[0] += 1
+        return F / L * (rng.random() if jitter else 1) + extra.pop(calls[0], 0.0)
+    S = trace_startup(bad, W, F, J, P, m, v0, v1)
+    assert S <= startup(np.cumsum(bad[1:].astype(int)), W, F, J, P, m, v0, v1) + 1e-9
+    r = simulate(TraceOracle(bad), N, P, S, Timing(m=m, v0=v0, v1=v1, layers=L), read, W=W, F0=F)
+    assert all(s == "cert" for s in r.status)
+
+
+def test_conformal_coverage():
+    rng = np.random.default_rng(0)
+    for miss in (.1, .2):
+        hit = [rng.exponential(size=1)[0] <= conformal_startup(rng.exponential(size=30), miss) for _ in range(20000)]
+        assert 1 - miss - .01 <= np.mean(hit) <= 1 - miss + 1 / 31 + .01
+    assert conformal_startup([1.0, 2.0], .1) == float("inf")
