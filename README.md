@@ -89,4 +89,4 @@ python experiments/repair/figures.py paper/figs
 The first design refined each token before release (`stream.py`, `scheduler.py`, `docs/GUARANTEE.md`,
 `experiments/scripts/`, `results/` outside `repair/`). Its guaranteed floor was too weak on a real model
 (KL 5 to 8.5 on Qwen2.5-0.5B with only RAM-resident neurons), which is what led to the current design.
-The old README is in the git history (commit `9d00ea9`).
+The old README is in the git history (commit `a24be9d`).
