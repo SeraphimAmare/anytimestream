@@ -107,6 +107,17 @@ bounds on compute and flash hold, all its tokens are certified in time with prob
 probability is over calibration and new responses together, not for one given prompt. When it fails, Theorem 1 still
 rules out stalls.
 
+**Theorem 4 (replay with measured times).** Let r_k be the reading time of sweep k of a served response, V its longest
+sweep compute, and m the larger of its longest draft step and the longest total time one sweep waited for draft jobs.
+Replay with T_{k+1} = T_k + V + r_k + (W + 1) m after a rejection and T_k + V + max(r_k + m, (W + 1) m) otherwise. If the
+gate's configured values satisfy q + m <= W P and S >= max_k (T_k + V + r_k + m - v_k P), every token is certified in
+time. *Proof.* The cycle bounds of Theorem 2 are derived for one sweep at a time from its own reading time, so they
+hold with r_k in place of F and J. The rest is the proof of Theorem 3. □
+
+**Corollary (joint guarantee).** With S the ceil((N + 1)(1 - delta))-th smallest Theorem 4 delay of N served responses, a
+new response that is exchangeable with them together with its timing is exact with probability at least 1 - delta. No
+bound on flash or compute is assumed. The no-stall guarantee of Theorem 1 still needs true compute bounds.
+
 **Corollary (how slow can flash be?).** Let α(n) = b + ρn, treat W as continuous, and let drafting hide behind reading,
 F >= Wm. With x = F + v0 + m and c = m + v1, the window that minimises the time per token is
 W* = sqrt(x/(ρc)) - 1, and with it the condition of Theorem 2 can be met by a finite S iff

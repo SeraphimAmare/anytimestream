@@ -1,8 +1,8 @@
 \textbf{Platform.} The prototype runs on a cloud GPU and disk, not on a phone. Its sweep time relative to the reading period is plausible for a phone, but mobile GPUs, thermal limits and flash controllers behave differently. Porting the scheduler to LeanStream's reader on an embedded board is the next step.
 
-\textbf{Bounds.} Compute and flash bounds are maxima measured before serving, with a margin, and the prototype exceeded them under load. Bounds have to be measured while drafting and reading compete, which lengthens the delay (Section~\ref{sec:eval}). A hard guarantee needs worst-case execution times or isolation.
+\textbf{Bounds.} Compute and flash bounds are maxima measured before serving, with a margin, and the prototype exceeded them under load. Corollary~\ref{cor:joint} removes them from the guarantee on text, but Theorem~\ref{thm:nostall} still needs them on compute. A hard guarantee needs worst-case execution times or isolation.
 
-\textbf{Curves.} Rejection curves and conformal delays come from sample responses. A new prompt can exceed them, and then text can deviate, although timing is unaffected. The conformal guarantee also assumes that new prompts resemble the calibration prompts. A device whose use changes has to recalibrate.
+\textbf{Curves.} Rejection curves and conformal delays come from sample responses. A new prompt can exceed them, and then text can deviate, although timing is unaffected. The conformal guarantees also assume that new prompts, and for Corollary~\ref{cor:joint} the load on the device, resemble those of calibration. A device whose use changes has to recalibrate.
 
 \textbf{Dense sweeps.} A sweep reads all FFN weights. Skipping neurons that a window does not use, as LeanStream does, would shorten sweeps, but makes the verifier approximate.
 

@@ -122,5 +122,14 @@ for name, f in (("0.5B", "conformal_run_0.5b.json"), ("1.5B", "conformal_run_1.5
                 "lvMiss" + k: str(len(q) - cover), "lvOver" + k: pc(over / len(s), 0), "lvF" + k: f"{c['F']:.2f}", "lvR" + k: f"{max(s):.2f}", "lvm" + k: f"{1e3 * c['m']:.0f}", "lvmx" + k: f"{1e3 * mx['m']:.0f}", "lvWide" + k: f"{wide:.1f}",
                 "lvLate" + k: str(sum(r["late"] > 0 for r in q)), "lvLow" + k: str(int(100 * .05 ** (1 / len(q)))) if ex == len(q) else "??"})
 W("tab_live.tex", "\n".join(rows) + "\n")
+jt = load("joint.json"); rows = []
+for k, n in (("S", "0.5b"), ("M", "1.5b")):
+    x = jt[n]; a, b = x["rows"]
+    mac.update({"jtS" + k: f"{a['own']['S']:.1f}", "jtWorst" + k: f"{a['worst']['S']:.1f}", "jtGain" + k: f"{a['worst']['S'] / a['own']['S']:.1f}", "jtAbove" + k: str(x["above_used"]), "jtClose" + k: f"{1e3 * x['closest']:.0f}"})
+mac.update(jtSame=str(sum(x["same_sweeps"] for x in jt.values())), jtSweeps=f"{sum(x['sweeps'] for x in jt.values()):,}".replace(",", "{,}"), jtLong=str(sum(x["longer_than_bound"] for x in jt.values())))
+for j in (0, 1):
+    for key, label in (("worst", "safe bounds"), ("own", "measured times")):
+        rows.append(f"{100 * (1 - jt['0.5b']['rows'][j]['miss']):.0f}\\% & {label} & " + " & ".join(f"{r['S']:.1f} & {r['lo']:.1f}--{r['hi']:.1f} & {pc(r['cover'])}\\%" for r in (jt[n]["rows"][j][key] for n in ("0.5b", "1.5b"))) + " \\\\")
+W("tab_joint.tex", "\n".join(rows) + "\n")
 W("numbers.tex", "".join(f"\\newcommand{{\\{k}}}{{{v}}}\n" for k, v in sorted(mac.items())))
-print(open("paper/numbers.tex").read()); [print(f, "\n" + open("paper/" + f).read()) for f in ("tab_rho.tex", "tab_exact.tex", "tab_rt.tex", "tab_cert.tex", "tab_conf.tex", "tab_live.tex")]
+print(open("paper/numbers.tex").read()); [print(f, "\n" + open("paper/" + f).read()) for f in ("tab_rho.tex", "tab_exact.tex", "tab_rt.tex", "tab_cert.tex", "tab_conf.tex", "tab_live.tex", "tab_joint.tex")]

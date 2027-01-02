@@ -23,7 +23,9 @@ The paper is in [`paper/main.pdf`](paper/main.pdf); model and proofs are in [`do
 2. **A short start-up delay with a statistical guarantee** (`trace_startup`, `conformal_startup`). Replaying the sweeps
    of recorded responses gives a sharper test, and conformal calibration turns it into a delay with which a new response
    is exact with a chosen probability, for example 90%.
-3. **A gate that rules out stalls** (`anytimestream/repair.py`), for any flash behaviour, while still allowing
+3. **The same guarantee without worst-case times** (`measured_startup`). Replaying each served response with its own
+   measured times and calibrating text and timing together needs no bound on flash or compute.
+4. **A gate that rules out stalls** (`anytimestream/repair.py`), for any flash behaviour, while still allowing
    repairs of unread tokens.
 
 Not new: drafting in RAM and verifying a flash- or disk-resident model (LLMCad, SubSpec, Lever), reading speed
@@ -63,6 +65,16 @@ The timing bounds were measured before serving and were exceeded under load (19%
 draft step of every response), so this shows that the method has slack, not that the guarantee was met. With bounds
 set to the slowest times seen while serving, the same procedure would ask for 4.1 s and 20.0 s.
 
+**Without worst-case times** (Theorem 4, second analysis of the same run, 90% target). Each calibration response is
+replayed with the read and compute times it really saw, so text and timing are calibrated together:
+
+| Times used | 0.5B | 1.5B |
+|---|---|---|
+| Slowest of the whole run | 2.9 s (covers 90.3%) | 20.1 s (covers 90.5%) |
+| Measured, per response | 0.6 s (covers 90.3%) | 4.7 s (covers 90.4%) |
+
+These two delays have not been served live. The replay predicts the exact number of sweeps of all 80 responses.
+
 **Test vs simulation:** never wrong on held-out responses, and it admits 47 to 79% of the flash slowdown that works in
 simulation. **Overload:** repairing beats refining each token before release up to about 4 periods per sweep, is on par
 at 8 to 16, and loses at 32.
@@ -81,7 +93,8 @@ python -m pytest -q tests                      # guarantee and exactness, random
 sh experiments/repair/run_all.sh               # all GPU experiments (a free Colab T4 is enough)
 python experiments/repair/exact.py results/repair/calib_1.5b.json results/repair/exact_1.5b.json
 python experiments/repair/conformal.py results/repair/conformal.json
-sh experiments/repair/run_conformal.sh                        # needs a GPU; about 70 minutes on a T4
+sh experiments/repair/run_conformal.sh         # needs a GPU; about 70 minutes on a T4
+python experiments/repair/joint.py results/repair/joint.json
 python experiments/repair/paper_numbers.py
 python experiments/repair/figures.py paper/figs
 ```

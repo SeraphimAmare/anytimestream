@@ -3,7 +3,7 @@ import json
 import numpy as np
 import pytest
 
-from anytimestream.analysis import certify, conformal_startup, max_flash_time, max_flash_time_closed, rate, rejection_curve, startup, trace_startup
+from anytimestream.analysis import certify, conformal_startup, max_flash_time, max_flash_time_closed, measured_startup, rate, rejection_curve, startup, trace_startup
 from anytimestream.repair import Timing, TraceOracle, playback, simulate
 
 
@@ -126,6 +126,27 @@ def test_replay_delay_is_exact(seed):
     S = trace_startup(bad, W, F, J, P, m, v0, v1)
     assert S <= startup(np.cumsum(bad[1:].astype(int)), W, F, J, P, m, v0, v1) + 1e-9
     r = simulate(TraceOracle(bad), N, P, S, Timing(m=m, v0=v0, v1=v1, layers=L), read, W=W, F0=F)
+    assert all(s == "cert" for s in r.status)
+
+
+@pytest.mark.parametrize("seed", range(400))
+def test_measured_times_delay_is_exact(seed):
+    rng = np.random.default_rng(40000 + seed)
+    N, L, P = int(rng.integers(20, 200)), int(rng.integers(1, 30)), 1.0
+    m, v0, v1, W = rng.uniform(.02, .6), rng.uniform(0, .5), rng.uniform(0, .05), int(rng.integers(1, 20))
+    if (v0 + v1 * (W + 1)) / L + m > W * P:
+        W += 2
+    bad = rng.random(N) < rng.choice([.02, .1, .3, .7])
+    bad[0] = False
+    layer = rng.uniform(.1, 6) / L * rng.pareto(rng.choice([1.5, 3, 8]), (N + 5, L))
+    flat, calls = layer.ravel(), [-1]
+    def read(s):
+        calls[0] += 1
+        return float(flat[min(calls[0], len(flat) - 1)])
+    reads = layer.sum(1)
+    S = measured_startup(bad, W, reads, P, m, v0 + v1 * (W + 1))
+    assert S <= trace_startup(bad, W, reads.max(), 0.0, P, m, v0, v1) + 1e-9
+    r = simulate(TraceOracle(bad), N, P, S, Timing(m=m, v0=v0, v1=v1, layers=L), read, W=W, F0=float(reads.mean()))
     assert all(s == "cert" for s in r.status)
 
 

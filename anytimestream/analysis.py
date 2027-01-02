@@ -104,3 +104,23 @@ def conformal_startup(scores, miss):
     """Start-up delay that a new exchangeable response needs with probability at least 1 - miss."""
     k = int(np.ceil((len(scores) + 1) * (1 - miss) - 1e-9))
     return float(np.sort(scores)[k - 1]) if k <= len(scores) else float("inf")
+
+
+def measured_startup(bad, W, reads, P, m, V):
+    """Theorem 4: start-up delay after which one served response is exact, from its own measured times.
+
+    reads[k]: seconds that sweep k spent reading; m, V: longest draft step and sweep compute of this response.
+    """
+    wrong = np.flatnonzero(np.asarray(bad, bool)[1:]) + 1
+    N, v, start, need, k, j = len(bad), 1, W * m, 0.0, 0, 0
+    while v < N:
+        r = reads[j]
+        j += 1
+        need = max(need, start + V + r + m - v * P)
+        while k < len(wrong) and wrong[k] < v:
+            k += 1
+        if k < len(wrong) and wrong[k] < v + W:
+            v, start = int(wrong[k]) + 1, start + V + r + (W + 1) * m
+        else:
+            v, start = v + W + 1, start + V + max(r + m, (W + 1) * m)
+    return float(need)
